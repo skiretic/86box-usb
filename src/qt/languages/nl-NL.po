@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"PO-Revision-Date: 2026-11-19 23:29+0000\n"
+"PO-Revision-Date: 2026-11-24 19:38+0000\n"
 "Last-Translator: sharkbyte16 <mjacobs74@protonmail.com>\n"
 "Language-Team: Dutch <https://weblate.86box.net/projects/86box/86box/nl/>\n"
 "Language: nl-NL\n"
@@ -48,6 +48,9 @@ msgstr "&Beeld"
 msgid "&Hide status bar"
 msgstr "&Statusbalk verbergen"
 
+msgid "Show US&B activity"
+msgstr "Toon US&B-activiteit"
+
 msgid "Hide &toolbar"
 msgstr "&Toolbar verbergen"
 
@@ -80,6 +83,9 @@ msgstr "&Afmetingen opgeven…"
 
 msgid "Force &4:3 display ratio"
 msgstr "Forceer &4:3 beeldverhouding"
+
+msgid "Force &machine display ratio"
+msgstr "Forceer &machinebeeldverhouding"
 
 msgid "Force &%1:%2 display ratio"
 msgstr "Forceer &%1:%2 beeldverhouding"
@@ -348,6 +354,12 @@ msgstr "Geluidsversterking"
 msgid "New Image"
 msgstr "Nieuw imagebestand"
 
+msgid "Removable disk type:"
+msgstr "Verwijderbare schijftype:"
+
+msgid "MO type:"
+msgstr "MO-type:"
+
 msgid "Settings"
 msgstr "Instellingen"
 
@@ -441,6 +453,22 @@ msgstr "%1 MHz"
 msgid "FPU:"
 msgstr "FPU:"
 
+msgid "Memory-mapped floating-point coprocessor at C0000000h. Compatible programs can use it alongside or in place of a 387."
+msgstr ""
+"Geheugengemapte floatingpoint-coprocessor op C0000000h. Compatibele "
+"programma's kunnen deze naast of in plaats van een 387 gebruiken."
+
+msgid "Weitek WTL 3167 coprocessor"
+msgstr "Weitek WTL 3167 coprocessor"
+
+msgid "Memory-mapped floating-point coprocessor at C0000000h for compatible 486 software."
+msgstr ""
+"Geheugengemapte floatingpoint-coprocessor op C0000000h voor compatibele 486 "
+"software."
+
+msgid "Weitek WTL 4167 coprocessor"
+msgstr "Weitek WTL 4167 coprocessor"
+
 msgid "Internal"
 msgstr "Geïntegreerd"
 
@@ -497,6 +525,12 @@ msgstr "Gebruik de 486-interpreter voor 286- en 386-processoren"
 
 msgid "Dynamic recompiler"
 msgstr "Dynamische recompiler"
+
+msgid "Dynamic recompiler is active"
+msgstr "Dynamische recompiler is actief"
+
+msgid "Dynamic recompiler is inactive"
+msgstr "Dynamische recompiler is niet actief"
 
 msgid "Accurate FPU environment on the dynamic recompiler"
 msgstr "Nauwkeurige FPU-omgeving voor de dynamische recompiler"
@@ -735,6 +769,32 @@ msgstr "Bus:"
 msgid "Channel:"
 msgstr "Kanaal:"
 
+msgid "%1 (Onboard)"
+msgstr "%1 (Geïntegreerd)"
+
+msgid "(none)"
+msgstr "(geen)"
+
+msgid "Onboard"
+msgstr "Geïntegreerd"
+
+msgid "%1: no free channels"
+msgstr "%1: geen beschikbare kanalen"
+
+msgid "%1: channels %2 in use"
+msgstr "%1: %2 kanalen in gebruik"
+
+msgid "IDE Conflict"
+msgstr "IDE-conflict"
+
+msgid "These IDE controllers need channels that another device already has, and will not work:"
+msgstr ""
+"Deze IDE-controllers hebben kanalen nodig die al door een ander apparaat "
+"worden gebruikt en zullen daarom niet werken:"
+
+msgid "Do you want to save the configuration anyway?"
+msgstr "Wilt u de configuratie toch opslaan?"
+
 msgid "ID:"
 msgstr "ID:"
 
@@ -813,6 +873,9 @@ msgstr "CD-ROM:"
 msgid "MO drives"
 msgstr "MO-schijven"
 
+msgid "MD DATA drives"
+msgstr "MD DATA-stations"
+
 msgid "MO:"
 msgstr "MO:"
 
@@ -851,6 +914,29 @@ msgstr "Kaart 4:"
 
 msgid "Generic ISA ROM Board"
 msgstr "Generieke ISA ROM-kaart"
+
+msgid "No devices found. Make sure VT-d or IOMMU is enabled on your system."
+msgstr ""
+"Geen apparaten gevonden. Controleer of VT-d of IOMMU is ingeschakeld op uw "
+"systeem."
+
+msgid "Custom ROM:"
+msgstr "Aangepast ROM:"
+
+msgid "Group"
+msgstr "Groep"
+
+msgid "Location"
+msgstr "Locatie"
+
+msgid "Name"
+msgstr "Naam"
+
+msgid "ROM images"
+msgstr "ROM-images"
+
+msgid "Unknown device"
+msgstr "Onbekend apparaat"
 
 msgid "Generic Dual ISA ROM Board"
 msgstr "Generieke dubbele ISA ROM-kaart"
@@ -954,8 +1040,17 @@ msgstr "Invoer&apparaat"
 msgid "Sound"
 msgstr "Geluid"
 
+msgid "%1 (not detected)"
+msgstr "%1 (niet gedetecteerd)"
+
+msgid "%1 Hz (host will resample)"
+msgstr "%1 Hz (de host past de samplefrequentie aan)"
+
 msgid "Network"
 msgstr "Netwerk"
+
+msgid "Receive IPv4 and ARP as 802.3 LLC/SNAP"
+msgstr "IPv4 en ARP ontvangen als 802.3 LLC/SNAP-frames"
 
 msgid "Ports (COM & LPT)"
 msgstr "Poorten (COM & LPT)"
@@ -1025,6 +1120,58 @@ msgstr "Andere verwijderbare apparaten"
 
 msgid "Other peripherals"
 msgstr "Andere randapparatuur"
+
+msgid "empty"
+msgstr "leeg"
+
+msgid "CompactFlash: %1 (write-protected)"
+msgstr "CompactFlash: %1 (Beveiligd tegen schrijven)"
+
+msgid "CompactFlash: %1"
+msgstr "CompactFlash: %1"
+
+msgid "Empty (take the card out)"
+msgstr "Leeg (neem de kaart uit)"
+
+msgid "CompactFlash"
+msgstr "CompactFlash"
+
+msgid "&New CompactFlash card…"
+msgstr "&Nieuwe CompactFlash-kaart…"
+
+msgid "New CompactFlash card"
+msgstr "Nieuwe CompactFlash-kaart"
+
+msgid "Insert CompactFlash card"
+msgstr "Plaats een CompactFlash-kaart"
+
+msgid "&Remove CompactFlash card"
+msgstr "Ve&rwijder CompactFlash-kaart"
+
+msgid "Could not use %1 as a CompactFlash image."
+msgstr "Kan %1 niet gebruiken als CompactFlash-image."
+
+msgid "PCMCIA"
+msgstr "PCMCIA"
+
+msgid "PC Card controller (Cirrus Logic CL-PD6722, ISA, ports 3E0h-3E1h)"
+msgstr "PC Card-controller (Cirrus Logic CL-PD6722, ISA, poorten 3E0h-3E1h)"
+
+msgid "An Intel 82365SL-compatible PC Card (PCMCIA) controller with two sockets, as found in laptops and on PC Card adapter cards.\nDOS card and socket services, Windows 95/98 and Linux (i82365) find it."
+msgstr ""
+"Een Intel 82365SL-compatibele PC Card-controller (PCMCIA) met twee sleuven, "
+"zoals aangetroffen in laptops en op PC Card-adapterkaarten.\n"
+"DOS Card and Socket Services, Windows 95/98 en Linux (i82365) herkennen deze "
+"controller."
+
+msgid "Network:"
+msgstr "Netwerk:"
+
+msgid "Socket %1"
+msgstr "Sleuf %1"
+
+msgid "Socket %1: %2"
+msgstr "Sleuf %1: %2"
 
 msgid "Other devices"
 msgstr "Andere apparaten"
@@ -1193,11 +1340,23 @@ msgstr "&MO %1 (%2): %3"
 msgid "MO images"
 msgstr "MO-images"
 
+msgid "MD DATA images"
+msgstr "MD DATA-images"
+
+msgid "&MD DATA %1 (%2): %3"
+msgstr "&MD DATA %1 (%2): %3"
+
+msgid "MD DATA %1 (%2): %3"
+msgstr "MD DATA %1 (%2): %3"
+
 msgid "Welcome to 86Box!"
 msgstr "Welkom bij 86Box!"
 
 msgid "Internal device"
 msgstr "Intern apparaat"
+
+msgid "External"
+msgstr "Extern"
 
 msgid "&File"
 msgstr "&Bestand"
@@ -1219,6 +1378,110 @@ msgstr "&Afsluiten"
 
 msgid "No ROMs found"
 msgstr "Geen ROMs gevonden"
+
+msgid "Unsupported Hardware"
+msgstr "Niet ondersteunde hardware"
+
+msgid "Hardware in this machine profile is not supported by this current build of 86Box."
+msgstr ""
+"De hardware in dit machineprofiel wordt niet ondersteund door deze versie "
+"van 86Box."
+
+msgid "(and %i others)"
+msgstr "(en %i anderen)"
+
+msgid "Loading the configuration anyway will replace the machine and overwrite the existing configuration."
+msgstr ""
+"Als u de configuratie toch laadt, wordt de huidige machine vervangen en de "
+"bestaande configuratie overschreven."
+
+msgid "Loading the configuration anyway will remove these components and overwrite the existing configuration."
+msgstr ""
+"Als u de configuratie toch laadt, wordt de huidige machine verwijderd en de "
+"bestaande configuratie overschreven."
+
+msgid "Loading the configuration anyway will replace the machine, remove the other components and overwrite the existing configuration."
+msgstr ""
+"Als u de configuratie toch laadt, wordt de huidige machine vervangen, worden "
+"de overige componenten verwijderd en wordt de bestaande configuratie "
+"overschreven."
+
+msgid "Do you want to continue?"
+msgstr "Wilt u doorgaan?"
+
+msgid "Machine type \"%s\""
+msgstr "Machinetype \"%s\""
+
+msgid "Video card \"%s\""
+msgstr "Videokaart \"%s\""
+
+msgid "Keyboard \"%s\""
+msgstr "Toetsenbord \"%s\""
+
+msgid "Mouse \"%s\""
+msgstr "Muis \"%s\""
+
+msgid "Tablet \"%s\""
+msgstr "Tablet \"%s\""
+
+msgid "Joystick \"%s\""
+msgstr "Joystick \"%s\""
+
+msgid "Sound card \"%s\""
+msgstr "Geluidskaart \"%s\""
+
+msgid "MIDI output device \"%s\""
+msgstr "MIDI-uitvoerapparaat \"%s\""
+
+msgid "MIDI input device \"%s\""
+msgstr "MIDI-invoerapparaat \"%s\""
+
+msgid "Network card \"%s\""
+msgstr "Netwerkkaart \"%s\""
+
+msgid "Serial port device \"%s\""
+msgstr "Seriëlepoortapparaat \"%s\""
+
+msgid "Parallel port device \"%s\""
+msgstr "Parallelepoortapparaat \"%s\""
+
+msgid "Game port \"%s\""
+msgstr "Gamepoort \"%s\""
+
+msgid "SCSI card \"%s\""
+msgstr "SCSI-kaart \"%s\""
+
+msgid "Floppy controller \"%s\""
+msgstr "Floppycontroller \"%s\""
+
+msgid "Disk controller \"%s\""
+msgstr "Schijfcontroller \"%s\""
+
+msgid "CD-ROM interface \"%s\""
+msgstr "Cd-rominterface \"%s\""
+
+msgid "Memory expansion card \"%s\""
+msgstr "Geheugenuitbreidingskaart \"%s\""
+
+msgid "ROM expansion card \"%s\""
+msgstr "ROM-uibreidingskaart \"%s\""
+
+msgid "RTC card \"%s\""
+msgstr "RTC-kaart \"%s\""
+
+msgid "The image \"%s\" exceeds the maximum capacity of this drive and will be ignored."
+msgstr ""
+"De schijfkopie \"%s\" overschrijdt de maximale capaciteit van dit station en "
+"wordt genegeerd."
+
+msgid "%s was not connected: every USB port of this machine is in use."
+msgstr ""
+"%s is niet aangesloten: alle USB-poorten van deze machine zijn in gebruik."
+
+msgid "%s was not connected: this machine has no USB controller that can take devices."
+msgstr ""
+"%s is niet aangesloten: deze machine heeft geen USB-controller waarop "
+"apparaten kunnen worden aangesloten."
 
 msgid "Do you want to save the settings?"
 msgstr "Wil je de instellingen opslaan?"
@@ -1243,6 +1506,24 @@ msgstr "Dit bericht niet meer tonen"
 
 msgid "CD-ROM images"
 msgstr "CD-ROM-images"
+
+msgid "&New CD-R image…"
+msgstr "&Nieuwe CD-R-schijfkopie…"
+
+msgid "New CD-R&W image…"
+msgstr "Nieuwe CD-R-schijfkopie…"
+
+msgid "CD-RW image"
+msgstr "&CD-RW-schijfkopie"
+
+msgid "CD-R image"
+msgstr "CD-R-schijfkopie"
+
+msgid "Aaru images"
+msgstr "Aaru-schijfkopie"
+
+msgid "Unable to create image"
+msgstr "Kan de schijfkopie niet aanmaken"
 
 msgid "%1 Device Configuration"
 msgstr "%1 Apparaatconfiguratie"
@@ -1618,17 +1899,20 @@ msgstr "Audio:"
 msgid "ACPI shutdown"
 msgstr "ACPI-uitschakeling"
 
-msgid "ACP&I shutdown"
-msgstr "ACP&I-uitschakeling"
+msgid "&ACPI shutdown"
+msgstr "&ACPI-uitschakeling"
 
 msgid "Power off"
 msgstr "Uitschakelen"
 
-msgid "Power &off…"
-msgstr "&Uitschakelen…"
-
 msgid "Power &off"
 msgstr "&Uitschakelen"
+
+msgid "Suspen&d"
+msgstr "On&derbreken"
+
+msgid "Suspend"
+msgstr "Onderbreken"
 
 msgid "Powering off the emulated machine may cause data loss. Are you sure you want to continue?"
 msgstr ""
@@ -2103,6 +2387,9 @@ msgstr "PS/2 Toetsenbord"
 msgid "PS/55 Keyboard"
 msgstr "PS/55 Toetsenbord"
 
+msgid "USB Keyboard"
+msgstr "USB-toetsenbord"
+
 msgid "Keys"
 msgstr "Toetsen"
 
@@ -2133,8 +2420,14 @@ msgstr "PS/2 muis"
 msgid "PS/2 QuickPort Mouse"
 msgstr "PS/2 QuickPort muis"
 
+msgid "USB Mouse"
+msgstr ""
+
 msgid "3M MicroTouch (Serial)"
 msgstr "3M MicroTouch (serieel)"
+
+msgid "USB Tablet"
+msgstr ""
 
 msgid "Default Baud rate"
 msgstr "Standaard baudrate"
@@ -2159,6 +2452,9 @@ msgstr "OPL4-ML-dochterbord"
 
 msgid "System MIDI"
 msgstr "Systeem MIDI"
+
+msgid "USB Speaker"
+msgstr ""
 
 msgid "MIDI Input Device"
 msgstr "MIDI-ingangsapparaat"
@@ -3452,6 +3748,18 @@ msgstr "Licht"
 msgid "Dark"
 msgstr "Donker"
 
+msgid "Style:"
+msgstr ""
+
+msgid "Windows 11"
+msgstr ""
+
+msgid "Windows Native"
+msgstr ""
+
+msgid "Windows Classic"
+msgstr ""
+
 msgid "Force interpretation"
 msgstr "Interpretatie afdwingen"
 
@@ -4537,6 +4845,18 @@ msgstr "USB-poort %1 (%2)"
 
 msgid "USB port"
 msgstr "USB-poort"
+
+msgid "%1 (write-protected)"
+msgstr ""
+
+msgid "USB flash drive"
+msgstr ""
+
+msgid "%1 is not a disk image."
+msgstr ""
+
+msgid "Flash drive images"
+msgstr ""
 
 msgid "PCI card"
 msgstr "PCI-kaart"

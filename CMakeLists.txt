@@ -109,6 +109,19 @@ if(NOT NO_STATIC_OPTION)
     endif()
 endif()
 
+# zlib 1.4+ ships a CMake config package in which ZLIB::ZLIB is the shared
+# library and ZLIB::ZLIBSTATIC the static one. With config mode preferred,
+# every find_package(ZLIB) (ours and the ones inside FindPNG etc.) would
+# then link libz-1.dll. Define ZLIB::ZLIB up front as the static library;
+# the zlib config and FindZLIB both leave an existing ZLIB::ZLIB alone.
+if(STATIC_BUILD AND MINGW)
+    find_package(ZLIB COMPONENTS static QUIET)
+    if(TARGET ZLIB::ZLIBSTATIC AND NOT TARGET ZLIB::ZLIB)
+        add_library(ZLIB::ZLIB INTERFACE IMPORTED)
+        target_link_libraries(ZLIB::ZLIB INTERFACE ZLIB::ZLIBSTATIC)
+    endif()
+endif()
+
 if(HAIKU)
     set(OPENAL ON)
 endif()
@@ -159,6 +172,10 @@ option(QT           "Use the Qt-based user interface"                           
 option(SDL2         "Use SDL2 instead of SDL3"                                   OFF)
 option(BUILD_TESTING "Build the unit test suite"                                  OFF)
 option(BUILD_BENCHMARKS "Build performance benchmarks"                            OFF)
+
+option(POWERVR_PCX_DEV "PowerVR PCX: developer/test settings in the device" OFF)
+option(ENABLE_VORTEX2_LOG "Enable Aureal Vortex 2 logging"                  OFF)
+
 
 if(BUILD_TESTING)
     enable_testing()
@@ -227,7 +244,6 @@ cmake_dependent_option(SOFTMODEM      "AC'97 Softmodem"                         
 
 # Defaults to DEV_BRANCH like the options above, but can also be enabled on its own
 option(RAGE128_MAXX "ATI Rage Fury MAXX" ${DEV_BRANCH})
-option(POWERVR_PCX_DEV "PowerVR PCX: developer/test settings in the device" OFF)
 
 # Ditto but for Qt
 if(QT)

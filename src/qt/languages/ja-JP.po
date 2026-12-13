@@ -940,6 +940,18 @@ msgstr ""
 msgid "Onboard"
 msgstr ""
 
+msgid "Onboard %1"
+msgstr ""
+
+msgid "Onboard controller"
+msgstr ""
+
+msgid "No controller"
+msgstr ""
+
+msgid "Size"
+msgstr "サイズ"
+
 msgid "%1: no free channels"
 msgstr ""
 
@@ -2513,41 +2525,17 @@ msgstr "1（X軸）"
 msgid "%1 (Y axis)"
 msgstr "1（Y軸）"
 
-msgid "PCI devices"
-msgstr "PCIデバイス"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "PCIデバイス(&P)…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "PCIデバイスはありません。"
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "PCIデバイスのリスト："
-
-msgid "MCA devices"
-msgstr "MCAデバイス"
-
-msgid "&MCA devices…"
-msgstr "MCAデバイス(&M)…"
-
-msgid "No MCA devices."
-msgstr "MCAデバイスはありません。"
-
-msgid "List of MCA devices:"
-msgstr "MCAデバイスのリスト："
-
-msgid "EISA devices"
-msgstr "EISAデバイス"
-
-msgid "&EISA devices…"
-msgstr "EISAデバイス(&E)…"
-
-msgid "No EISA devices."
-msgstr "EISAデバイスはありません。"
-
-msgid "List of EISA devices:"
-msgstr "EISAデバイスのリスト："
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "プライマリーモニター以外のモニターを表示する(&P)"
@@ -6128,4 +6116,10 @@ msgid "VGA passthrough"
 msgstr ""
 
 msgid "Separate monitor"
+msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
 msgstr ""

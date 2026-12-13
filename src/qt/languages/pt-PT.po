@@ -942,6 +942,18 @@ msgstr ""
 msgid "Onboard"
 msgstr ""
 
+msgid "Onboard %1"
+msgstr ""
+
+msgid "Onboard controller"
+msgstr ""
+
+msgid "No controller"
+msgstr ""
+
+msgid "Size"
+msgstr "Tamanho"
+
 msgid "%1: no free channels"
 msgstr ""
 
@@ -2525,41 +2537,17 @@ msgstr "%1 (eixo X)"
 msgid "%1 (Y axis)"
 msgstr "%1 (eixo Y)"
 
-msgid "PCI devices"
-msgstr "Dispositivos PCI"
+msgid "No devices."
+msgstr ""
 
-msgid "&PCI devices…"
-msgstr "Dispositivos PCI…"
+msgid "Expansion bus devices"
+msgstr ""
 
-msgid "No PCI devices."
-msgstr "Não há dispositivos PCI."
+msgid "&Expansion bus devices…"
+msgstr ""
 
-msgid "List of PCI devices:"
-msgstr "Lista de dispositivos PCI:"
-
-msgid "MCA devices"
-msgstr "Dispositivos MCA"
-
-msgid "&MCA devices…"
-msgstr "Dispositivos MCA…"
-
-msgid "No MCA devices."
-msgstr "Não há dispositivos MCA."
-
-msgid "List of MCA devices:"
-msgstr "Lista de dispositivos MCA:"
-
-msgid "EISA devices"
-msgstr "Dispositivos EISA"
-
-msgid "&EISA devices…"
-msgstr "Dispositivos EISA…"
-
-msgid "No EISA devices."
-msgstr "Não há dispositivos EISA."
-
-msgid "List of EISA devices:"
-msgstr "Lista de dispositivos EISA:"
+msgid "Download file"
+msgstr ""
 
 msgid "Show non-&primary monitors"
 msgstr "Mostrar monitores não &primários"
@@ -6148,4 +6136,10 @@ msgid "VGA passthrough"
 msgstr ""
 
 msgid "Separate monitor"
+msgstr ""
+
+msgid "Send &underscore"
+msgstr ""
+
+msgid "Type an underscore (Shift+RO)"
 msgstr ""

@@ -66,16 +66,33 @@ void rage128_log(const char *fmt, ...);
 /* Parameter block for composing the OV0 overlay on the optional GPU
    backend. The field order is the push-constant layout of the compute
    kernel in vid_ati_rage128_gpu_ov0.comp, so a change here must be made
-   there too. The compose call is described at its declaration below. */
+   there too. The compose call is described at its declaration below.
+   Small fields share a word so the block stays within 128 bytes, the
+   push-constant size every Vulkan device must accept: x0s holds the
+   P1, P2 and P3 start pixels in bytes 0 to 2, p23_xe the P2 end in the
+   low half and the P3 end in the high half, src_h the luma height in
+   the low half and the chroma height in the high half, and adjust the
+   signed brightness in byte 0 and the two saturation gains in bytes 1
+   and 2. ctl holds OV0_FILTER_CNTL [3:0], OV0_P1_H_STEP_BY at [6:4],
+   OV0_P23_H_STEP_BY at [10:8], and OV0_HORZ_PICK_NEAREST and
+   OV0_VERT_PICK_NEAREST of OV0_SCALE_CNTL at bits 12 and 13, and
+   ECP_DIV of VCLK_ECP_CNTL at [15:14]. tile describes the P1, U and V
+   planes in bytes 0 to 2, each with OV0_VID_BUF0_TILED_ADRS in bit 0,
+   the OV0_PITCH0_SKIP_LINES code of the pitch register the plane
+   selects in bits 2:1 and OV0_BUF0_1ST_LINE_LSBS in bits 7:3. coef holds
+   OV0_FOUR_TAP_COEF_0 to OV0_FOUR_TAP_COEF_4 as written. */
 typedef struct r128_ov0_frame_t {
     uint32_t fmt, w, h, vram_mask;
     uint32_t h_step_y, h_step_c, h_rel0_y, h_rel0_c;
-    uint32_t p1_x0, p1_xe, p2_x0, p2_xe, p3_x0, p3_xe;
+    uint32_t x0s, p1_xe, p23_xe;
     uint32_t v_acc0_y, v_acc0_c, v_inc;
-    uint32_t src_h_y, src_h_c;
+    uint32_t src_h;
     uint32_t base0, pitch_y, base_u, pitch_u, base_v, pitch_v;
-    uint32_t bright, sat_u, sat_v;
+    uint32_t adjust;
     uint32_t vkey_clr, vkey_msk;
+    uint32_t ctl;
+    uint32_t tile;
+    uint32_t coef[5];
 } r128_ov0_frame_t;
 
 /* One queued MPEG-2 motion-compensation launch: a copy of the MC control
@@ -277,9 +294,27 @@ typedef struct rage128_t {
            state, which happens at the start of a vertical blank with
            OV0_LOCK clear (Multimedia supplement: OV0_AUTO_FLIP_CNTRL),
            so the compositor reads the buffer number from flip_sel, not
-           from the active register. Both are 0 at reset. */
+           from the active register. Both are 0 at reset. flip_sel is
+           the newest of the submitted fields the scaler keeps for
+           deinterlacing and cur_sel the one before it, in the same
+           format (SDK: Autoflipping and Advanced Deinterlacing, p. 7-25 /
+           PDF 195: Next and Curr). pat_ptr is the deinterlace pattern
+           pointer, the entry of OV0_DEINT_PAT in use (read back in
+           OV0_DEINT_PAT_PNTR), and pat_rst is set after a repeat field,
+           so the next field takes entry 0 (see ov0_take_flip). */
         uint32_t         eof_toggle;
         uint32_t         flip_sel;
+        uint32_t         cur_sel;
+        uint32_t         pat_ptr;
+        int              pat_rst;
+        /* Capture unit fields waiting for the next unlocked vertical
+           blank, oldest first, in the flip_sel format, with the unit
+           each came from, and per unit the fields dropped from the
+           full queue (see rage128_ov0_capture_field). */
+        uint32_t         cap_q[3];
+        uint8_t          cap_u[3];
+        int              cap_n;
+        uint32_t         cap_drop[2];
         /* Compose state for the optional GPU backend. gpu_frame is
            frame_count + 1 for the frame the last dispatch ran in (0 =
            none yet), gpu_ok and gpu_w / gpu_h its result and size for the
@@ -353,12 +388,14 @@ typedef struct rage128_t {
        is an atomic. A start written by a packet is not run there: its
        register value goes to bm_pend_val and its channel bit to
        bm_pend_mask, and the CPU thread runs it (rage128_bm_sync).
+       Channels 0 to 3 are VIP0 to VIP3, 4 to 6 the capture buffers
+       VIDCAP0 to VIDCAP2 and 7 the GUI queue.
        bm_kicks, bm_logged and bm_running (set while a list runs) belong
        to the CPU thread. */
     atomic_uint bm_buf[4];
     atomic_uint bm_vidcap[4];
     atomic_uint bm_gui;
-    atomic_uint bm_pend_val[4];
+    atomic_uint bm_pend_val[8];
     atomic_uint bm_pend_mask;
     uint32_t    bm_kicks;
     uint32_t    bm_logged;
@@ -558,12 +595,14 @@ typedef struct rage128_t {
     uint32_t brush_yx;             /* anchor: x [4:0] / y [12:8] added to the screen
                                       coordinate of the 8x8 pattern; [20:16] the 32x1
                                       line-pattern phase, written back under POLY_LINE */
-    uint32_t brush_data[32];       /* BRUSH_DATA0..31: dwords 0-1 = 8x8 mono
-                                      pattern (byte n = row n); the full file
-                                      is the 32x32 mono brush (dword n =
-                                      row n, its low byte the leftmost 8
+    uint32_t brush_data[64];       /* BRUSH_DATA0..63: dwords 0-1 = 8x8 mono
+                                      pattern (byte n = row n); dwords 0-31
+                                      the 32x32 mono brush (dword n = row
+                                      n, its low byte the leftmost 8
                                       pixels; the bit order inside each
-                                      byte follows DP_BYTE_PIX_ORDER) */
+                                      byte follows DP_BYTE_PIX_ORDER); all
+                                      64 the 8x8 color brush at 24 and
+                                      32 bpp */
     uint8_t brush_tile[8 * 8 * 4]; /* packet 8x1/1x8 brush expanded to the
                                       8x8 mono rows or color tile it repeats as */
     uint32_t dp_src_frgd_clr;
@@ -675,21 +714,34 @@ typedef struct rage128_t {
     uint32_t eng_fifo_head;
     uint32_t eng_fifo_n;
     int      eng_idle_due;
-    /* Host-data stream started by a register write, the path the XFree86
-       XAA driver uses for color expansion. A register-triggered op whose
-       DP_GUI_MASTER_CNTL source field DP_SRC_SOURCE is 3 or 4 (data
-       through HOST_DATA; RRG: DP_GUI_MASTER_CNTL, p. 3-174 / PDF 192)
-       records the destination rectangle, the source and the source
-       datatype here. The raster dwords then arrive through HOST_DATA0-7
-       (0x17c0-0x17dc) and HOST_DATA_LAST (0x17e0), and the
-       HOST_DATA_LAST write paints them (RRG: HOST_DATA_LAST, p. 3-153 /
-       PDF 171). */
+    /* Host-data stream. An op whose DP_GUI_MASTER_CNTL source field
+       DP_SRC_SOURCE is 3 or 4 (data through HOST_DATA; RRG:
+       DP_GUI_MASTER_CNTL, p. 3-174 / PDF 192) records the destination
+       rectangle, the source and the source datatype here. Register
+       writes start such an op (the path the XFree86 XAA driver uses for
+       color expansion), and so does a PAINT or PAINT_MULTI packet rect
+       (the Windows 98 All-In-Wonder 128 display driver's bitmaps). The
+       raster dwords then arrive through HOST_DATA0-7 (0x17c0-0x17dc) and
+       HOST_DATA_LAST (0x17e0), and the HOST_DATA_LAST write paints what
+       is left (RRG: HOST_DATA_LAST, p. 3-153 / PDF 171). hostdata_buf
+       holds the dwords not yet painted; when it is full, the whole rows
+       in it are painted and dropped, and hostdata_row0 counts the rows
+       of the op painted so far. The brush the op started with is the
+       ROP3 pattern operand of every row: hostdata_pat holds a copy of
+       its pattern, hostdata_pat_kind says which (0 = solid
+       DP_BRUSH_FRGD_CLR, 1 = mono rows, 2 = 8x8 tile of destination
+       pixels), and hostdata_pat_la is set when clear mono cells leave
+       the destination alone. */
     int      hostdata_active;
     int      hostdata_x, hostdata_y, hostdata_w, hostdata_h;
     int      hostdata_src;
     int      hostdata_srcdt;
+    int      hostdata_pat_kind;
+    int      hostdata_pat_la;
+    uint8_t  hostdata_pat[8 * 8 * 4];
+    int      hostdata_row0;
     uint32_t hostdata_ndw;
-    uint32_t hostdata_buf[1024];
+    uint32_t hostdata_buf[4096];
 
     /* PM4/CCE command processor (vid_ati_rage128_pm4.c). */
     uint32_t pm4_buffer_offset;
@@ -1123,6 +1175,14 @@ typedef struct rage128_t {
     void    *mm_i2c;
     mutex_t *i2c_mtx;
 
+    /* Video capture engine state, private to vid_ati_rage128_cap.c. */
+    struct rage128_vcap_t *vcap;
+    /* MPP general-purpose port state, private to vid_ati_rage128_mpp.c. */
+    struct rage128_mpp_t *mpp;
+    /* The All-In-Wonder 128 board's TV parts, private to
+       vid_ati_rage128_aiw.c; NULL on every other board. */
+    struct rage128_aiw_t *aiw;
+
     uint16_t pci_device_id;
     uint16_t pci_subsys_vendor; /* ADAPTER_ID (PCI config 0x2c): set from the ROM
                                    straps at reset, then by any write to the
@@ -1434,6 +1494,14 @@ typedef struct rage128_t {
     atomic_int                           cce_wb_done;
     atomic_int                           cce_wb_closing;
     event_t                             *cce_wb_event;
+    /* A CONFIG_CNTL write made by the packet thread, handed to the CPU
+       thread the same way (rage128_pm4_cfg_handoff): cce_cfg_req is set
+       while cce_cfg_val and cce_cfg_mask hold a write the CPU thread has
+       not taken yet. The wait shares cce_wb_done and cce_wb_event, since
+       the packet thread posts one hand-off at a time. */
+    atomic_int                           cce_cfg_req;
+    uint32_t                             cce_cfg_val;
+    uint32_t                             cce_cfg_mask;
 
     /* R128_GPU_2D=verify comparison for queued 2D operations whose
        result the CPU works out (keyed blit, stretch, line, gradient):
@@ -1809,9 +1877,10 @@ typedef struct rage128_draw_state_t {
                          on clear bits; interpreter only     */
     int c_tiled;      /* dst tile bit: tiled addressing of the
                          color target, when it was not staged
-                         untiled; the JIT and GPU lanes reach
-                         it through the tile-column row walk
-                         (rage128_3d_jit_row)                */
+                         untiled; the JIT lane walks each row
+                         in tile-column pieces, the GPU lane
+                         captures the whole row and its kernel
+                         applies the tile offset per pixel   */
     int aux_on;
     /* aux scissors, enabled rectangles only (disabled ones stay zero so
        equal states compare equal): enable and mode bits as in
@@ -1834,8 +1903,8 @@ typedef struct rage128_draw_state_t {
     int      zshift;
     uint32_t zrowpx;
     int      z_tiled; /* Z_PITCH_C bit 16: tiled Z addressing,
-                         when Z was not staged untiled; same
-                         row walk as c_tiled                */
+                         when Z was not staged untiled;
+                         handled per lane as for c_tiled    */
     int      sten_on;
     uint32_t sfn, sfail_op, zpass_op, zfail_op;
     uint32_t sref, svmask, swmask;
@@ -2141,11 +2210,6 @@ typedef struct r3d_texctx_t {
        in for the other members stays where it is. */
     float a2rhw, b2rhw, c2rhw;
     float dW2dx, dW2dy;
-    /* The GPU span capture's partition context for this walk, set once
-       per triangle by rage128_gpu_capture_begin; the capture reads its
-       records' destination from it on every span. Last, like the fields
-       above, so no offset a compiled span bakes in moves. */
-    void *cap;
 } r3d_texctx_t;
 
 /* Defined in vid_ati_rage128_3d.c (uses the texture-addressing helpers).
@@ -2175,6 +2239,11 @@ extern void rage128_pm4_scratch_drop(rage128_t *dev);
 extern int  rage128_pm4_bus_write_block(rage128_t *dev, uint32_t vm, const uint8_t *src, uint32_t len);
 extern int  rage128_pm4_wb_handoff(rage128_t *dev, struct rage128_span_stage *st);
 extern void rage128_pm4_wb_service(rage128_t *dev);
+/* The CONFIG_CNTL write: the packet thread hands it to the CPU thread
+   with rage128_pm4_cfg_handoff, and the CPU thread makes it with
+   rage128_config_cntl_write (vid_ati_rage128.c). */
+extern int  rage128_pm4_cfg_handoff(rage128_t *dev, uint32_t val, uint32_t mask);
+extern void rage128_config_cntl_write(rage128_t *dev, uint32_t val, uint32_t mask);
 extern void rage128_flush_lock(rage128_t *dev);
 extern void rage128_flush_unlock(rage128_t *dev);
 #ifdef REG_HARNESS
@@ -2424,11 +2493,45 @@ extern void rage128_i2c_reset(rage128_t *dev);
 extern int  rage128_i2c_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
 extern int  rage128_i2c_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
 
+/* vid_ati_rage128_cap.c: video capture engine. A decoder on the board
+   attaches through vid_ati_rage128_cap.h. */
+extern void rage128_vcap_init(rage128_t *dev);
+extern void rage128_vcap_close(rage128_t *dev);
+extern void rage128_vcap_reset(rage128_t *dev);
+extern int  rage128_vcap_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_vcap_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+
+/* vid_ati_rage128_mpp.c: MPP general-purpose port. A board with a part
+   on the port attaches it with rage128_mpp_attach; the part sees one
+   byte per bus cycle at an 8-bit port address and its callbacks run with
+   the port's lock held. */
+typedef uint8_t (*rage128_mpp_read_t)(void *priv, uint8_t port);
+typedef void (*rage128_mpp_write_t)(void *priv, uint8_t port, uint8_t val);
+extern void rage128_mpp_init(rage128_t *dev);
+extern void rage128_mpp_close(rage128_t *dev);
+extern void rage128_mpp_reset(rage128_t *dev);
+extern void rage128_mpp_attach(rage128_t *dev, rage128_mpp_read_t read,
+                               rage128_mpp_write_t write, void *priv);
+extern void rage128_mpp_detach(rage128_t *dev);
+extern int  rage128_mpp_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_mpp_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+
+/* vid_ati_rage128_aiw.c: the All-In-Wonder 128 board's decoder, tuner and
+   audio parts. rage128_aiw_audio_input says which sound the board's audio
+   switch passes to its audio out. */
+#define RAGE128_AIW_AUDIO_NONE  0
+#define RAGE128_AIW_AUDIO_TUNER 1
+#define RAGE128_AIW_AUDIO_LINE  2
+extern void rage128_aiw_init(rage128_t *dev);
+extern void rage128_aiw_close(rage128_t *dev);
+extern int  rage128_aiw_audio_input(const rage128_t *dev);
+
 extern int  rage128_ov0_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
 extern int  rage128_ov0_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
 extern void rage128_ov0_reset(rage128_t *dev);
 extern void rage128_ov0_update(rage128_t *dev);
 extern void rage128_ov0_vblank(rage128_t *dev);
+extern void rage128_ov0_capture_field(rage128_t *dev, int unit, uint32_t sel);
 extern int  rage128_subpic_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
 extern int  rage128_subpic_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
 extern void rage128_overlay_draw(svga_t *svga, int displine);
@@ -2756,23 +2859,14 @@ extern void rage128_c_stage_writeback(rage128_t *dev);
    row y belongs to worker (y & thr_mask) with thr_mask = n - 1.
    thr_mask == 0: serial, every row is owned. thr_mask < 0: a worker
    count n = -thr_mask that is not a power of two, and row y belongs to
-   worker y mod n. thr_mask >= R128_ROW_BAND: rows go out in bands of
-   2^((thr_mask >> 8) & 0xff) rows, band b to worker b mod
-   (thr_mask & 0xff), so a primitive a few rows tall belongs to one or
-   two workers and the others can skip it whole (the GPU span capture's
-   partitions). Any map that gives each row exactly one owner is
+   worker y mod n. Any map that gives each row exactly one owner is
    correct, because the per-row values step on every row whoever owns
    it. */
-#define R128_ROW_BAND 0x10000
 static inline int
 r128_row_owned(int32_t y, int thr_id, int thr_mask)
 {
-    if (thr_mask > 0) {
-        if (thr_mask >= R128_ROW_BAND)
-            return (uint32_t) (y >> ((thr_mask >> 8) & 0xff)) % (uint32_t) (thr_mask & 0xff)
-                == (uint32_t) thr_id;
+    if (thr_mask > 0)
         return (y & thr_mask) == thr_id;
-    }
     if (thr_mask == 0)
         return 1;
     return (uint32_t) y % (uint32_t) -thr_mask == (uint32_t) thr_id;
@@ -2782,8 +2876,10 @@ r128_row_owned(int32_t y, int thr_id, int thr_mask)
    cache is used by one thread only (see rage128_jit_get_block). */
 /* Run one JIT row over a color or Z surface that may be tiled: the row
    is walked in 64-byte tile-column pieces, each with its base moved so
-   the block's own base + x * bpp lands on the tiled byte; a fully linear
-   row is a single jfn call. Restores jt->x0 / x1. Returns the block's
+   the block's own base + x * bpp lands on the tiled byte. A fully linear
+   row, and any row of the GPU capture or its count-only twin (whose
+   kernel applies the tile transform per pixel), is a single jfn call.
+   Restores jt->x0 / x1. Returns the block's
    packed written-column range. Exported for the JIT verify mode, which
    must run the JIT through the same walk it checks. */
 extern uint64_t rage128_3d_jit_row(r128_jit_tri_t *jt, r128_jit_span_fn jfn,
@@ -3020,23 +3116,10 @@ extern void rage128_gpu_2d_verify_bad(rage128_t *dev, int table,
    pre-resolved slot cache directly (like an inline-textured JIT block),
    so the tri setup must pre-resolve every reachable mip slot whenever
    this is the jfn -- the JIT's tex-inline predicate does not cover it. */
-/* Called by the triangle walk once per triangle, after setup, when the
-   row callback is the GPU span capture: binds the walk to the capture
-   partition thr and writes the triangle record when that partition owns
-   it. */
-extern void rage128_gpu_capture_begin(rage128_t *dev, r3d_texctx_t *tc,
-                                      const r128_jit_tri_t *jt, int thr);
 extern uint64_t rage128_gpu_capture_span(const r128_jit_tri_t *tri,
                                          int64_t e0, int64_t e1, int64_t e2,
                                          int64_t zline, uint32_t drow,
                                          uint32_t zrow, int32_t py);
-/* Covered columns [*cx0, *cx1] of one whole row under the capture's own
-   edge clip; 0 when the row has none. Lets the tiled row walk skip the
-   tile-column pieces the capture would reject. */
-extern int rage128_gpu_capture_row_cover(const r128_jit_tri_t *tri,
-                                         int64_t e0, int64_t e1, int64_t e2,
-                                         int32_t py, int32_t *cx0,
-                                         int32_t *cx1);
 /* Counting version of the capture: the exact span and pixel count of a
    draw that the bounding-box estimate refused. It writes nothing, and
    the walker must not run the verify or statistics paths around it,

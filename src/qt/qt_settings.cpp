@@ -496,17 +496,18 @@ Settings::accept()
         save(1);
         config_changed = 2;
         main_window->emitVmmSignal();
-        lpt_devices_reset();
-        serial_devices_reset();
-        midi_config_changed();
-
-        video_copy = (video_grayscale || invert_display) ? video_transform_copy : memcpy;
+        const bool videoInputOnly = changed == SETTINGS_VIDEO_INPUT_CHANGED;
+        if (!videoInputOnly) {
+            lpt_devices_reset();
+            serial_devices_reset();
+            midi_config_changed();
+            video_copy = (video_grayscale || invert_display) ? video_transform_copy : memcpy;
+        }
         config_save();
-        reset_screen_size();
-        device_force_redraw();
-        for (int i = 0; i < MONITORS_NUM; i++) {
-            if (monitors[i].target_buffer)
-                video_force_resize_set_monitor(1, i);
+        if (!videoInputOnly) {
+            reset_screen_size();
+            device_force_redraw();
+            video_monitor_for_each([](monitor_t *monitor, void *) { video_force_resize_set_monitor(1, monitor); }, nullptr);
         }
 
         /* Reject so the main window does nothing. */
@@ -544,6 +545,7 @@ plat_path_is_empty(char *path)
 void
 Settings::reject()
 {
+    machine->restore();
     if (plat_path_is_empty(usr_path))
         rmdir(usr_path);
 

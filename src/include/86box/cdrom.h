@@ -302,6 +302,7 @@ static const struct cdrom_drive_types_s {
     { "MITSUMI",  "CRMC-FX600S",      "p07 ", "FX600S",    "mitsumi_600s",    BUS_TYPE_IDE,     0,  6, 36, 0, 0, {  4,  2,  2,  4 }, NULL,        NULL,               NULL,  0,  0, 0, CDROM_WM_NONE,                -1 },
     { "MITSUMI",  "CRMC-FX810T4",     "a03 ", "FX810T4",   "mitsumi_810t4",   BUS_TYPE_IDE,     0,  8, 36, 0, 0, {  4,  2,  2,  4 }, NULL,        NULL,               NULL,  0,  0, 0, CDROM_WM_NONE,                -1 },
     { "MITSUMI",  "FX400E",           "K02 ", "",          "mitsumi_400e",    BUS_TYPE_IDE,     0,  4, 36, 0, 0, {  3,  2,  2,  4 }, NULL,        NULL,               NULL,  0,  0, 0, CDROM_WM_NONE,                -1 }, /* Early version of CRMC-FX400G */
+    { "NEC",      "CD-ROM DRIVE 5",   "1.02", "",          "nec_5",           BUS_TYPE_SCSI,    1,  1, 36, 0, 0, { -1, -1, -1, -1 }, NULL,        NULL,               NULL,  0,  0, 0, CDROM_WM_NONE,                -1 }, /* NEC CDR-52 SCSI-1 for PC-98x1 */
     { "NEC",      "CD-ROM DRIVE:211", "1.00", "",          "nec_211",         BUS_TYPE_SCSI,    2,  3, 36, 0, 0, { -1, -1, -1, -1 }, NULL,        NULL,               NULL,  0,  0, 0, CDROM_WM_NONE,                -1 },
     { "NEC",      "CD-ROM DRIVE:25",  "1.0a", "",          "nec_25",          BUS_TYPE_SCSI,    1,  2, 36, 0, 0, { -1, -1, -1, -1 }, NULL,        NULL,               NULL,  0,  0, 0, CDROM_WM_NONE,                -1 },
     { "NEC",      "CD-ROM DRIVE:260", "1.00", "",          "nec_260_early",   BUS_TYPE_IDE,     1,  2, 36, 1, 0, {  0, -1, -1,  1 }, NULL,        NULL,               NULL,  0,  0, 0, CDROM_WM_NONE,                -1 },
@@ -725,6 +726,7 @@ extern void            cdrom_deinterleave_subch(uint8_t *d, const uint8_t *s);
 extern int             cdrom_has_dpm(const cdrom_t *dev);
 extern double          cdrom_dpm_period(cdrom_t *dev, const int num);
 extern double          cdrom_seek_time(const cdrom_t *dev);
+extern double          cdrom_seek_time_to(cdrom_t *dev, const uint32_t lba);
 extern void            cdrom_stop(cdrom_t *dev);
 extern void            cdrom_seek(cdrom_t *dev, const uint32_t pos, const uint8_t vendor_type);
 extern int             cdrom_has_data(cdrom_t *dev);
@@ -746,8 +748,8 @@ extern void            cdrom_get_current_subchannel(cdrom_t *dev, uint8_t *b, co
 extern void            cdrom_get_current_subchannel_sony(cdrom_t *dev, uint8_t *b, const int msf);
 extern uint8_t         cdrom_get_audio_status_pioneer(cdrom_t *dev, uint8_t *b);
 extern uint8_t         cdrom_get_audio_status_sony(cdrom_t *dev, uint8_t *b, const int msf);
-extern void            cdrom_get_current_subcodeq(cdrom_t *dev, uint8_t *b);
-extern uint8_t         cdrom_get_current_subcodeq_playstatus(cdrom_t *dev, uint8_t *b);
+extern void            cdrom_get_current_subcodeq(cdrom_t *dev, uint8_t *b, int nec);
+extern uint8_t         cdrom_get_current_subcodeq_playstatus(cdrom_t *dev, uint8_t *b, int nec);
 extern int             cdrom_read_toc(const cdrom_t *dev, uint8_t *b, const int type,
                                       const uint8_t start_track, const int msf, const int max_len);
 extern int             cdrom_read_pma(const cdrom_t *dev, uint8_t *b, const int max_len);
@@ -788,8 +790,48 @@ extern void            cdrom_exit(const uint8_t id);
 extern int             cdrom_is_empty(const uint8_t id);
 extern int             cdrom_is_playing(const uint8_t id);
 extern int             cdrom_is_paused(const uint8_t id);
+/**
+ * @brief Mounts an image, a folder or an ioctl:// host drive in a CD-ROM drive.
+ *
+ * Signals the change to the emulated machine and reports it
+ * (media_changed()).
+ *
+ * @param id       Drive number.
+ * @param path     Image path; NULL or an empty string ejects.
+ * @param wp       Unused.
+ * @param left_out If not NULL, set to 0.
+ * @return 0. A failed load leaves the drive empty.
+ */
+extern int             cdrom_mount(const uint8_t id, const char *path, int wp, int *left_out);
+/**
+ * @brief Ejects the disc from a CD-ROM drive and reports the change.
+ *
+ * Does nothing if the drive is empty.
+ *
+ * @param id Drive number.
+ */
 extern void            cdrom_eject(const uint8_t id);
+/**
+ * @brief Reloads the previous image into an empty CD-ROM drive (tray close)
+ *        and reports the change.
+ *
+ * Does nothing if the drive has a disc or no different previous image.
+ *
+ * @param id Drive number.
+ */
 extern void            cdrom_reload(const uint8_t id);
+/**
+ * @brief Inserts a blank recordable disc (CD_BLANK_CDR or CD_BLANK_CDRW) and
+ *        reports the change.
+ *
+ * The guest burns the disc to fn when it closes a session.
+ *
+ * @param dev  The drive; it must be empty.
+ * @param fn   The image the disc is written to.
+ * @param type CD_BLANK_CDR or CD_BLANK_CDRW.
+ * @return 0, or non-zero if the disc could not be created (the drive is left
+ *         empty).
+ */
 extern int             cdrom_insert_blank(cdrom_t *dev, const char *fn, const int type);
 extern int             cdrom_blank(cdrom_t *dev, const int type, const uint32_t lba);
 extern int             cdrom_format(cdrom_t *dev, const uint32_t blocks, const uint32_t packet_size,

@@ -89,7 +89,6 @@
     <addaction name="actionToggle_OSD"/>
     <addaction name="separator"/>
     <addaction name="actionFast_forward"/>
-    <addaction name="actionFast_forward_on_start"/>
     <addaction name="actionForce_interpretation"/>
     <addaction name="separator"/>
     <addaction name="actionHard_Reset"/>
@@ -152,7 +151,9 @@
     <addaction name="actionBegin_trace"/>
     <addaction name="actionEnd_trace"/>
     <addaction name="separator"/>
+    <addaction name="actionPCI_devices"/>
     <addaction name="actionMCA_devices"/>
+    <addaction name="actionEISA_devices"/>
     <addaction name="actionMemory_viewer"/>
     <addaction name="separator"/>
     <addaction name="actionOpen_printer_tray"/>
@@ -233,6 +234,12 @@
     </widget>
     <addaction name="actionHide_tool_bar"/>
     <addaction name="actionHide_status_bar"/>
+    <widget class="QMenu" name="menuMain_monitor">
+     <property name="title">
+      <string>Main window monitor</string>
+     </property>
+    </widget>
+    <addaction name="menuMain_monitor"/>
     <addaction name="actionShow_non_primary_monitors"/>
     <addaction name="separator"/>
     <addaction name="actionResizable_window"/>
@@ -322,14 +329,6 @@
    <addaction name="actionTake_screenshot"/>
    <addaction name="actionCopy_screenshot"/>
   </widget>
-  <action name="actionFast_forward_on_start">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>Fast forward at &amp;startup</string>
-   </property>
-  </action>
   <action name="actionForce_interpretation">
    <property name="icon">
     <iconset resource="../qt_resources.qrc">
@@ -910,9 +909,19 @@
     <number>2</number>
    </property>
   </action>
+  <action name="actionPCI_devices">
+   <property name="text">
+    <string>&amp;PCI devices…</string>
+   </property>
+  </action>
   <action name="actionMCA_devices">
    <property name="text">
     <string>&amp;MCA devices…</string>
+   </property>
+  </action>
+  <action name="actionEISA_devices">
+   <property name="text">
+    <string>&amp;EISA devices…</string>
    </property>
   </action>
   <action name="actionMemory_viewer">

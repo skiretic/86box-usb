@@ -213,16 +213,32 @@ rage128_3d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             MERGE(dev->t3d.sten_ref_mask);
             return 1;
         case RAGE128_PLANE_3D_MASK_C:
-            /* Kept apart from DP_WRITE_MASK. The guide says the value
-               "would be written into DP_WRITE_MASK" (RRG: PLANE_3D_MASK_C,
-               p. 3-260 / PDF 278), but the open-source drivers treat the
-               two as separate registers: linux r128 DRM r128_state.c
-               r128_emit_masks writes both, and Mesa r128 r128_state.c
-               r128UpdateMasks packs glColorMask in framebuffer format into
-               this register while r128DDInitState leaves DP_WRITE_MASK at
-               0xffffffff. Copying one into the other would let a packed
-               16 bpp 3D mask cut planes out of 2D drawing. */
+            /* The guide describes this mask as the value that "would be
+               written into DP_WRITE_MASK" (RRG: PLANE_3D_MASK_C, p. 3-260 /
+               PDF 278), so a write here also loads the 2D write mask. The
+               OpenGL drivers rely on it for a depth clear that keeps the
+               stencil: they set this register to 0x00ffffff, run a 2D
+               solid paint with DP_GUI_MASTER_CNTL GMC_WR_MSK_DIS clear
+               over the 32-bit depth buffer, whose top byte holds the
+               stencil, and then restore it (RE: atioglaa.dll @69005280;
+               the Windows 98 OpenGL driver sends the same sequence in
+               captured traffic).
+
+               The link runs one way only, which is modeled: a write to
+               DP_WRITE_MASK leaves this register alone. The Windows 98
+               Direct3D driver's clear sets DP_WRITE_MASK to the depth or
+               stencil planes and draws later triangles without restoring
+               it, while its plane-mask render state goes only to this
+               register (RE: ati3draa.dll @b00e7f40); one shared mask would
+               drop every color write after a stencil-only clear. linux
+               r128 DRM r128_state.c r128_emit_masks writes DP_WRITE_MASK
+               and then this register, so the 2D engine ends up with the
+               3D value; Mesa r128 r128_state.c r128UpdateMasks packs it
+               in framebuffer format, all planes on being 0x0000ffff at
+               16 bpp, and a 16 bpp 2D operation reads only the low two
+               bytes of DP_WRITE_MASK. */
             MERGE(dev->t3d.plane_3d_mask);
+            MERGE(dev->dp_write_mask);
             return 1;
 
         /* The _C aliases of 2D datapath registers. DST_PITCH_OFFSET_C,
@@ -408,8 +424,8 @@ r3d_decode_vertex(uint32_t fmt, const uint32_t *d, r3d_vtx_t *v)
 }
 
 /* Mark the VRAM pages of [addr, addr + len) changed for the display.
-   Runs on the raster workers, the GPU span capture's partitions and the
-   CCE thread without a lock: every writer stores the same value, and the
+   Runs on the raster workers and the CCE thread without a lock: every
+   writer stores the same value, and the
    only read-modify-write from another thread (the decrement in
    svga_poll) can at worst lose one mark until the page is written again.
    The stores are relaxed atomics, plain byte stores on every host, so
@@ -668,9 +684,14 @@ rage128_test_tex_wrap(int c, int n, uint32_t mode, int next)
 
 /* Dimensions of the mip level in offset slot `slot`. The largest level
    sits at R3D_TOPSLOT(tsp) and each slot below halves both dimensions,
-   down to 1. Each level's pitch is its own width: the documents give
-   TEX_PITCH only for the largest map and say nothing about the pitch of
-   the smaller ones, so this is modeled. */
+   down to 1. Each level's pitch is its own width. The documents give
+   TEX_PITCH only for the largest map, but Mesa's driver stores every
+   level packed at its own width times height, starts each level on a
+   32-byte boundary and records a separate offset for each one (Mesa
+   r128_texstate.c r128SetTexImages), so the driver relies on the chip
+   reading each level at its own width. That driver does not show whether
+   a level narrower than 8 texels is read with a wider pitch; the model
+   uses its own width there too. */
 static void
 r3d_level_dims(uint32_t tsp, int slot, uint32_t *lw, uint32_t *lh)
 {
@@ -1995,16 +2016,9 @@ rage128_texstage_run(void *tcv, float w0, float w1, float w2, float *col)
    block packs it. Exported because the JIT verify mode drives blocks
    through this same walk.
 
-   The walked range is the triangle's (scissored) bounding box, so most
-   pieces of a row hold no covered pixel. When the span is the GPU lane's
-   capture, the row's covered columns [cl, ch] are known up front from the
-   same exact integer edge clip the capture applies per piece, and the
-   walk uses them: a row with none returns at once; a piece wholly left
-   of cl is not called, since its capture would reject it with no
-   effect; and the walk stops after the piece holding ch, since no later
-   piece is called. The JIT blocks report the
-   range they wrote (after the depth and alpha tests), not coverage, so
-   for them the bounds stay the whole row. */
+   The GPU lane's capture and its count-only twin take the whole row in
+   one call on either layout: the GPU kernel applies the tile transform
+   per pixel, so the row is not split for them. */
 uint64_t
 rage128_3d_jit_row(r128_jit_tri_t *jt, r128_jit_span_fn jfn, int64_t e0, int64_t e1,
                    int64_t e2, int64_t zline, uint32_t drow, uint32_t zrow, int32_t py,
@@ -2013,14 +2027,10 @@ rage128_3d_jit_row(r128_jit_tri_t *jt, r128_jit_span_fn jfn, int64_t e0, int64_t
     int32_t xs  = jt->x0;
     int32_t xe  = jt->x1;
     int32_t rx0 = -1, rx1 = -1;
-    int32_t cl = xs, ch = xe; /* covered columns: whole row unless known */
 
-    if (!c_tld && !z_tld)
+    if ((!c_tld && !z_tld) || jfn == rage128_gpu_capture_span
+        || jfn == rage128_gpu_count_span)
         return jfn(jt, e0, e1, e2, zline, drow, zrow, py);
-
-    if (jfn == rage128_gpu_capture_span
-        && !rage128_gpu_capture_row_cover(jt, e0, e1, e2, py, &cl, &ch))
-        return ((uint64_t) (uint32_t) rx1 << 32) | (uint32_t) rx0;
 
     for (int32_t xa = xs; xa <= xe;) {
         int32_t  xb = xe;
@@ -2047,22 +2057,16 @@ rage128_3d_jit_row(r128_jit_tri_t *jt, r128_jit_span_fn jfn, int64_t e0, int64_t
             zb = zrow + r128_tile_x((uint32_t) xa * zbpp) - (uint32_t) xa * zbpp;
         }
 
-        if (xb >= cl) {
-            jt->x0 = xa;
-            jt->x1 = xb;
-            r      = jfn(jt, e0 + k * jt->e0dxi, e1 + k * jt->e1dxi, e2 + k * jt->e2dxi,
-                         zline + k * jt->dzx, cb, zb, py);
-            jr0    = (int32_t) (uint32_t) r;
-            if (jr0 >= 0) {
-                if (rx0 < 0)
-                    rx0 = jr0;
-                rx1 = (int32_t) (uint32_t) (r >> 32);
-            }
+        jt->x0 = xa;
+        jt->x1 = xb;
+        r      = jfn(jt, e0 + k * jt->e0dxi, e1 + k * jt->e1dxi, e2 + k * jt->e2dxi,
+                     zline + k * jt->dzx, cb, zb, py);
+        jr0    = (int32_t) (uint32_t) r;
+        if (jr0 >= 0) {
+            if (rx0 < 0)
+                rx0 = jr0;
+            rx1 = (int32_t) (uint32_t) (r >> 32);
         }
-        /* nothing past the piece holding the last covered column is
-           called */
-        if (xb >= ch)
-            break;
         xa = xb + 1;
     }
     jt->x0 = xs;
@@ -2305,9 +2309,10 @@ r3d_setup(rage128_t *dev, const rage128_raster_state_t *rs,
     int                         tex_en = ds->tex_en;
     int                         sec_en = ds->sec_en;
     /* Row bytes of the color and Z surfaces. For a tiled surface the
-       interpreter applies the tile transform per pixel, and the JIT and
-       GPU lanes take each row through the tile-column walk of
-       rage128_3d_jit_row. */
+       interpreter applies the tile transform per pixel, the JIT lane
+       takes each row through the tile-column walk of rage128_3d_jit_row,
+       and the GPU capture takes the row whole, its kernel applying the
+       transform per pixel. */
     uint32_t cpb = rs->dst_pitch * (uint32_t) ds->bpp;
     uint32_t zpb = zrowpx * (uint32_t) ds->zbpp;
     /* Where Z is read and written, chosen once per draw. A staged Z
@@ -2858,8 +2863,6 @@ r3d_raster(rage128_t *dev, const rage128_raster_state_t *rs, int thr_id, int thr
 
     if (!r3d_setup(dev, rs, a, b, c, jfn, ln, &st, &tctx, &jt))
         return;
-    if (jfn == rage128_gpu_capture_span)
-        rage128_gpu_capture_begin(dev, &tctx, &jt, thr_id);
     {
         /* the loop's locals, copied from the setup */
         uint32_t dst_dt   = st.dst_dt;
@@ -4371,10 +4374,13 @@ rage128_c_stage_writeback(rage128_t *dev)
    with a wide-open scissor (8191, 8191) a local surface's extent would
    otherwise cross into the AGP half, the surface would be staged as
    AGP, and the write-back of its tail would land on the guest's ring
-   buffer and indirect buffers. */
+   buffer and indirect buffers. *clamped tells whether the clamp cut the
+   extent: a local surface the scissor carries past the end of its half
+   then also writes, through vram_mask, from the bottom of memory up. */
 static uint32_t
 r3d_stage_extent(const rage128_raster_state_t *rs,
-                 uint32_t vm, uint32_t rowpx, uint32_t bpp, int tiled)
+                 uint32_t vm, uint32_t rowpx, uint32_t bpp, int tiled,
+                 int *clamped)
 {
     /* signed bounds; a negative one draws nothing, and row 0 covers it */
     int      sx1s = rage128_sx14(rs->sc_bottom_right);
@@ -4389,8 +4395,9 @@ r3d_stage_extent(const rage128_raster_state_t *rs,
         : ((uint64_t) sy1 * rowpx + sx1 + 1u) * bpp;
     uint64_t room   = R128_CARD_AGP_HALF - (vm & (R128_CARD_AGP_HALF - 1u));
 
-    extent = (extent + 3u) & ~3ull;
-    if (extent > room)
+    extent   = (extent + 3u) & ~3ull;
+    *clamped = extent > room;
+    if (*clamped)
         extent = room;
     return (uint32_t) extent;
 }
@@ -4407,8 +4414,8 @@ r3d_stage_extent(const rage128_raster_state_t *rs,
 
    Tiling alone does not stage a surface. A tiled surface in local
    memory is addressed in place through the tile transform: by the
-   interpreter per access, and by the JIT and GPU lanes walking each row
-   in tile-column pieces. A linear copy would be a second live copy of
+   interpreter and the GPU kernel per access, and by the JIT lane walking
+   each row in tile-column pieces. A linear copy would be a second live copy of
    VRAM that every other engine would have to keep coherent, which costs
    far more than the addressing. A tiled surface in AGP memory is still
    staged, and its copy is made detiled. (Texture levels follow a
@@ -4417,6 +4424,7 @@ typedef struct r3d_surf_plan_t {
     uint32_t vm;     /* surface base in card space                       */
     uint32_t rowb;   /* row bytes: the transform's pitch, tiled only     */
     uint32_t extent; /* bytes this draw's scissor reaches (r3d_stage_extent) */
+    int      wraps;  /* the scissor reaches past the end of the base's half */
     int      tiled;
     int      agp;
     int      stage; /* = agp: only AGP-resident surfaces are staged     */
@@ -4459,7 +4467,7 @@ r3d_plan_zbuffer(const rage128_raster_state_t *rs, r3d_surf_plan_t *p)
     p->vm     = rs->t3d.z_offset & R3D_OFFSET_MASK;
     p->rowb   = rowpx * zbpp;
     p->tiled  = r128_tiled_ok((rs->t3d.z_pitch >> 16) & 1u, p->rowb);
-    p->extent = r3d_stage_extent(rs, p->vm, rowpx, zbpp, p->tiled);
+    p->extent = r3d_stage_extent(rs, p->vm, rowpx, zbpp, p->tiled, &p->wraps);
     /* The extent is clamped to the base's half, so both ends always
        agree; testing the last byte too only guards against that clamp
        breaking. */
@@ -4479,26 +4487,38 @@ r3d_plan_cbuffer(const rage128_raster_state_t *rs, r3d_surf_plan_t *p)
     p->rowb   = rs->dst_pitch * rs->dst_bpp;
     p->tiled  = r128_tiled_ok(rs->dst_tiled, p->rowb);
     p->extent = r3d_stage_extent(rs, p->vm, rs->dst_pitch, rs->dst_bpp,
-                                 p->tiled);
+                                 p->tiled, &p->wraps);
     p->agp    = r128_card_is_agp(p->vm)
         || r128_card_is_agp(p->vm + p->extent - 1u);
     p->stage = p->agp;
 }
 
+/* Does the draw's local Z or color surface run past the end of
+   installed memory? Its addresses then wrap through the VRAM mask onto
+   the bottom of memory, so the surface can land anywhere. On a 32 MB
+   card installed memory ends where the base's half does, the extent is
+   clamped there, and only the clamp shows the wrap; on a 16 MB card the
+   extent runs past the end, or the base lies past it. */
+static int
+r3d_surf_wraps_local(const rage128_t *dev, const r3d_surf_plan_t *p)
+{
+    return p->extent && !p->agp
+        && (p->wraps || (uint64_t) p->vm + p->extent > (uint64_t) dev->vram_mask + 1u);
+}
+
 /* Does the draw's Z or color surface reach the source bytes of a kept
    level? The draw renders after its levels are staged, so the caller
    lets it use the copies and has the next capture drop them. A local
-   surface that runs past the installed memory wraps through vram_mask
-   and can land anywhere, so it counts as reaching them. */
+   surface that wraps (r3d_surf_wraps_local) counts as reaching them. */
 static int
 r3d_keep_reached(const rage128_t *dev, const r3d_surf_plan_t *p)
 {
     const struct rage128_tex_stage *ts = &dev->tex_stage;
 
+    if (r3d_surf_wraps_local(dev, p))
+        return 1;
     if (!p->extent || p->agp)
         return 0;
-    if ((uint64_t) p->vm + p->extent > (uint64_t) dev->vram_mask + 1u)
-        return 1;
     return p->vm < ts->keep_hi && p->vm + p->extent > ts->keep_lo;
 }
 
@@ -4682,9 +4702,11 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
        framebuffer format (Mesa r128 r128_state.c r128UpdateMasks packs
        glColorMask per pixel depth, so all planes on is 0x0000ffff at
        16 bpp). It is applied to the packed pixel in r3d_dst_write, never
-       to the ARGB value. Whether DP_WRITE_MASK also masks 3D writes is
-       not documented (Mesa r128 and the DRM keep it all ones); the model
-       uses PLANE_3D_MASK_C only. */
+       to the ARGB value. DP_WRITE_MASK does not mask 3D writes: a
+       PLANE_3D_MASK_C write loads DP_WRITE_MASK, but a DP_WRITE_MASK
+       write leaves PLANE_3D_MASK_C alone (see the PLANE_3D_MASK_C case
+       in rage128_3d_reg_write), so a Direct3D clear that narrows
+       DP_WRITE_MASK does not mask the triangles drawn after it. */
     ds->wmask = rs->t3d.plane_3d_mask;
     /* TEX_CNTL_C DITHER_EN (bit 8); dithering matters only on the 16 bpp
        targets, which lose bits. Under table dither (SCALE_3D_CNTL
@@ -4771,9 +4793,9 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
        addressing of the Z and color surfaces. A surface staged detiled
        is a linear image in its arena, so the flag is dropped and every
        lane uses linear row addresses; only an unstaged tiled surface
-       goes through the transform (per pixel in the interpreter, by the
-       tile-column walk in the JIT and GPU lanes). The staging decision
-       was made before this decode. */
+       goes through the transform (per pixel in the interpreter and the
+       GPU kernel, by the tile-column walk in the JIT lane). The staging
+       decision was made before this decode. */
     ds->z_tiled = !rs->z_detiled
         && r128_tiled_ok((rs->t3d.z_pitch >> 16) & 1u,
                          ds->zrowpx * (uint32_t) ds->zbpp);
@@ -5101,6 +5123,15 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
             r128_texcache_dirty(dev, zp.vm, zp.extent);
         if (cp.extent)
             r128_texcache_dirty(dev, cp.vm, cp.extent);
+        /* A local surface whose scissor reaches past the end of
+           installed memory wraps through the VRAM mask onto the bottom
+           of memory, which the unmasked extent above does not cover. On
+           a 32 MB card the extent is clamped where memory ends, and only
+           the clamp shows the wrap. Its rows there can reach any cached
+           level, so every one ends, as the GPU lane widens the
+           surface's write range to all of memory. */
+        if (r3d_surf_wraps_local(dev, &zp) || r3d_surf_wraps_local(dev, &cp))
+            r128_texcache_dirty(dev, 0, dev->vram_mask + 1u);
     }
     r3d_stage_guard(dev, &zp, &cp); /* end the batch the old stages belong to */
     r3d_stage_textures(dev, rs);    /* mip levels in AGP memory, and tiled ones */

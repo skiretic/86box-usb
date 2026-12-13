@@ -1683,7 +1683,14 @@ scsi_command_check_ready(const scsi_cdrom_t *dev, const uint8_t *cdb)
                            check for ready status but they do on Y vendor.
                            Quite confusing I know.
          */
-        if (!dev->drv->is_sony || (cdb[0] != 0xc0))
+        if (dev->drv->is_nec && ((cdb[0] == GPCMD_NO_OPERATION_NEC) ||
+            (cdb[0] == GPCMD_UNKNOWN_SCSI2_NEC) || (cdb[0] == GPCMD_CADDY_EJECT_NEC) ||
+            (cdb[0] == GPCMD_READ_SUBCODEQ_PLAYING_STATUS_NEC) ||
+            (cdb[0] == GPCMD_READ_DISC_INFORMATION_NEC) || (cdb[0] == GPCMD_PREVENT_REMOVAL) ||
+            (cdb[0] == GPCMD_SET_STOP_TIME_NEC)))
+            /* NEC drivers use these to find the drive, with or without a disc. */
+            ret = 0;
+        else if (!dev->drv->is_sony || (cdb[0] != 0xc0))
             ret = 1;
     } else if ((cdb[0] == GPCMD_READ_DVD_STRUCTURE) && (cdb[7] < 0xc0))
         ret = 1;
@@ -2837,6 +2844,11 @@ scsi_cdrom_command_nec(void *sc, const uint8_t *cdb, int32_t *BufLen)
             else {
                 pos = (cdb[2] << 24) | (cdb[3] << 16) | (cdb[4] << 8) | cdb[5];
                 ret = cdrom_audio_play_toshiba(dev->drv, pos, cdb[9] & 0xc0);
+                /* NEC's stop address is the last sector to play: CD_101
+                 * sends start + length - 1, and Policenauts needs the
+                 * play to stop on the next track's first sector. */
+                if (ret && !(cdb[9] & 0x80))
+                    dev->drv->cd_end++;
             }
 
             if (ret)
@@ -2889,7 +2901,7 @@ scsi_cdrom_command_nec(void *sc, const uint8_t *cdb, int32_t *BufLen)
                 len = MIN(len, alloc_length);
 
                 memset(dev->buffer, 0, len);
-                dev->buffer[0] = cdrom_get_current_subcodeq_playstatus(dev->drv, &dev->buffer[1]);
+                dev->buffer[0] = cdrom_get_current_subcodeq_playstatus(dev->drv, &dev->buffer[1], 1);
                 scsi_cdrom_one_sector_seek(dev);
                 scsi_cdrom_log(dev->log, "Audio Status = %02x\n", dev->buffer[0]);
 
@@ -2912,6 +2924,16 @@ scsi_cdrom_command_nec(void *sc, const uint8_t *cdb, int32_t *BufLen)
                 len = 22;
 
             scsi_cdrom_buf_alloc(dev, len);
+
+            if (dev->drv->ops == NULL) {
+                /* No disc: report an empty TOC instead of failing, the PC-98 driver probes with this. */
+                memset(dev->buffer, 0x00, len);
+                len = 4;
+                scsi_cdrom_set_buf_len(dev, BufLen, &len);
+                scsi_cdrom_data_command_finish(dev, len, len, len, 0);
+                cmd_stat = 0x01;
+                break;
+            }
 
             ret = cdrom_read_toc_nec(dev->drv, dev->buffer, cdb[2], cdb[1] & 0x03, len);
             if (ret) {
@@ -3146,7 +3168,7 @@ scsi_cdrom_command_pioneer(void *sc, const uint8_t *cdb, int32_t *BufLen)
                 len = MIN(len, alloc_length);
 
                 memset(dev->buffer, 0, len);
-                cdrom_get_current_subcodeq(dev->drv, dev->buffer);
+                cdrom_get_current_subcodeq(dev->drv, dev->buffer, 0);
                 scsi_cdrom_one_sector_seek(dev);
 
                 scsi_cdrom_set_buf_len(dev, BufLen, &alloc_length);
@@ -3374,7 +3396,7 @@ scsi_cdrom_command_toshiba(void *sc, const uint8_t *cdb, int32_t *BufLen)
                 len = MIN(len, alloc_length);
 
                 memset(dev->buffer, 0, len);
-                dev->buffer[0] = cdrom_get_current_subcodeq_playstatus(dev->drv, &dev->buffer[1]);
+                dev->buffer[0] = cdrom_get_current_subcodeq_playstatus(dev->drv, &dev->buffer[1], 0);
                 scsi_cdrom_one_sector_seek(dev);
                 scsi_cdrom_log(dev->log, "Audio Status = %02x\n", dev->buffer[0]);
 
@@ -4546,6 +4568,14 @@ scsi_cdrom_command(scsi_common_t *sc, const uint8_t *cdb)
             } else {
                 len = (cdb[7] << 8) | cdb[8];
                 scsi_cdrom_buf_alloc(dev, 65536);
+            }
+
+            if (!len) {
+                scsi_cdrom_set_phase(dev, SCSI_PHASE_STATUS);
+                dev->packet_status = PHASE_COMPLETE;
+                dev->callback      = 20.0 * CDROM_TIME;
+                scsi_cdrom_set_callback(dev);
+                break;
             }
 
             scsi_cdrom_set_buf_len(dev, BufLen, &len);

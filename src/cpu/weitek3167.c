@@ -109,8 +109,7 @@ typedef struct weitek_t {
     mem_mapping_t mapping;
 } weitek_t;
 
-int weitek_3167 = 0;
-int weitek_4167 = 0;
+int weitek_fpu = 0;
 
 #ifdef ENABLE_WEITEK_LOG
 int weitek_do_log = ENABLE_WEITEK_LOG;
@@ -140,7 +139,7 @@ weitek_cpu_family_ok(const cpu_family_t *family)
 int
 weitek_fitted(void)
 {
-    return weitek_3167 && weitek_cpu_family_ok(cpu_f) && !machine_has_flags(machine, MACHINE_NO_FPU_SOCKET);
+    return weitek_fpu && weitek_cpu_family_ok(cpu_f) && !machine_has_flags(machine, MACHINE_NO_FPU_SOCKET);
 }
 
 int
@@ -149,27 +148,21 @@ weitek_4167_supported(const cpu_family_t *family, int machine_id)
     /* The option supplies the 4167 socket on a native 486 bus. A 486
        upgrade in a 386 socket still uses the 386 bus. */
     const uint32_t packages = CPU_PKG_SOCKET1 | CPU_PKG_SOCKET3 | CPU_PKG_SOCKET3_PC330;
-    uint32_t       board;
 
     if ((family == NULL) || machine_has_flags(machine_id, MACHINE_NO_FPU_SOCKET))
         return 0;
-
-    /* A Socket 3 board also takes the Socket 1 parts (as cpu_is_eligible()). */
-    board = machines[machine_id].cpu.package;
-    if (board & CPU_PKG_SOCKET3)
-        board |= CPU_PKG_SOCKET1;
 
     /* The Pentium OverDrive has no 4167 interface. */
     if (family->cpus[0].cpu_type == CPU_P24T)
         return 0;
 
-    return !!(family->package & board & packages);
+    return !!(family->package & packages);
 }
 
 int
 weitek_4167_fitted(void)
 {
-    return weitek_4167 && weitek_4167_supported(cpu_f, machine);
+    return weitek_fpu && weitek_4167_supported(cpu_f, machine);
 }
 
 /* INTR: an exception accumulated in AE whose mask bit in EM is low. It is a
@@ -185,9 +178,9 @@ weitek_update_intr(weitek_t *dev)
         return;
     dev->intr = intr;
     if (intr)
-        picint(1 << 13);
+        picint(1 << fpu_irq);
     else if (!fpu_ferr)
-        picintc(1 << 13);
+        picintc(1 << fpu_irq);
 }
 
 static void
@@ -572,11 +565,19 @@ weitek_execute(weitek_t *dev, uint16_t addr, uint32_t data)
             break;
 
         case W_LOAD | 0x20:
+            /* LOAD on the double page moves the one word T, as the store
+               there reads it: MetaWare High C (Weitek's 67FONGV) moves a
+               double as two of them, even then odd register, a double
+               constant as the low word to the odd register and then the high
+               word to the even one, and a single with odd registers (ws31 =
+               ws25, ws2 = ws29). */
+            dev->r[t] = src_s(dev, f, data);
+            break;
+
         case W_LOADDD:
-            /* A double from the bus writes T itself, odd or even, and an
-               even T takes ws1 into its low half: 67TEST loads ws1-ws6 one
-               word at a time with LOADD.D and T = 1-6, and 67DIAG reads
-               back a LOAD.D to ws15 as written. */
+            /* LOADD.D: a register pair, or the bus with ws1 as the low word
+               for an even T ("wdt <- ereg & ws1", 67MACROS.EQU). 67TEST loads
+               ws1-ws6 one word at a time with it and T = 1-6. */
             if (f)
                 set_d(dev, t, get_d(dev, f));
             else {
@@ -779,7 +780,7 @@ weitek_close(void *priv)
     weitek_t *dev = (weitek_t *) priv;
 
     if (dev->intr && !fpu_ferr)
-        picintc(1 << 13);
+        picintc(1 << fpu_irq);
     free(dev);
 }
 

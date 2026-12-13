@@ -14,6 +14,10 @@
  */
 #include <QDir>
 #include <QFileInfo>
+#include <QFormLayout>
+#include <QListWidget>
+#include <QScreen>
+#include <QScrollBar>
 #include <QStringBuilder>
 #include <QStringList>
 #include <QWidget>
@@ -72,6 +76,42 @@ screenOfWidget(QWidget *widget)
 #endif
 }
 
+/* Sizes a dialog around its list: as wide as the longest entry and as tall as
+   all of them, capped at three quarters of the screen, past which it scrolls. */
+void
+resizeDialogToList(QWidget *dialog, QListWidget *list)
+{
+    const int width  = list->sizeHintForColumn(0) +
+                       list->verticalScrollBar()->sizeHint().width() +
+                       (2 * list->frameWidth());
+    int       height = 2 * list->frameWidth();
+
+    for (int i = 0; i < list->count(); i++) {
+        QListWidgetItem *item = list->item(i);
+        int              row  = item->sizeHint().height();
+
+        /* A row that carries an item widget (the separators) reports the
+           viewport height as its row hint, so ask the item or the widget. */
+        if ((row <= 0) && (list->itemWidget(item) != nullptr))
+            row = list->itemWidget(item)->sizeHint().height();
+        if (row <= 0)
+            row = list->sizeHintForRow(i);
+        if (row <= 0)
+            row = list->fontMetrics().height();
+
+        height += row;
+    }
+
+    const QRect available = screenOfWidget(dialog)->availableGeometry();
+    const QSize content(qMin(width, available.width() * 3 / 4),
+                        qMin(height, available.height() * 3 / 4));
+
+    /* Feed adjustSize() the content size, then let the user resize again. */
+    list->setMinimumSize(content);
+    dialog->adjustSize();
+    list->setMinimumSize(QSize(0, 0));
+}
+
 int
 logicalSizeForPixels(int pixels, qreal dpr)
 {
@@ -85,6 +125,14 @@ logicalSizeForPixels(int pixels, qreal dpr)
         size++;
 
     return size;
+}
+
+void
+setupFormLayout(QFormLayout *layout)
+{
+    layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    layout->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    layout->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 }
 
 #ifdef HAS_COLOR_SCHEME_HINT

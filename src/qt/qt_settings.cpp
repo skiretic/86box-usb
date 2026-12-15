@@ -43,6 +43,7 @@ extern "C" {
 #include <86box/pcmcia.h>
 #include <86box/scsi_device.h>
 #include <86box/hdc_ide.h>
+#include <86box/fdc_ext.h>
 #include <86box/lpt.h>
 #include <86box/serial.h>
 #include <86box/midi.h>
@@ -271,6 +272,8 @@ Settings::ensurePage(int index)
 
                 connect(machine, &SettingsMachine::currentMachineChanged, floppyCdrom,
                         &SettingsFloppyCDROM::onCurrentMachineChanged);
+                connect(floppyCdrom, &SettingsFloppyCDROM::floppyChannelChanged, otherRemovable,
+                        &SettingsOtherRemovable::reloadBusChannels_Tape);
                 connect(floppyCdrom, &SettingsFloppyCDROM::cdromChannelChanged, harddisks,
                         &SettingsHarddisks::reloadBusChannels);
                 connect(floppyCdrom, &SettingsFloppyCDROM::cdromChannelChanged, otherRemovable,
@@ -382,6 +385,12 @@ int
 Settings::currentHdc(int i) const
 {
     return (storageControllers != nullptr) ? storageControllers->hdcCard(i) : hdc_current[i];
+}
+
+int
+Settings::currentFdc() const
+{
+    return (storageControllers != nullptr) ? storageControllers->fdcCard() : fdc_current[0];
 }
 
 int

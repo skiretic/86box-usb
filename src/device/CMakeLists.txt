@@ -40,6 +40,7 @@ add_library(dev OBJECT
     ibm_pc700_readout.c
     inboard386.c
     ibm_xma.c
+    ibm_xma_isa.c
     mcamem.c
     isamem.c
     isarom.c
@@ -101,7 +102,9 @@ add_library(dev OBJECT
     zenith_scratchpad.c
     lightpen_pxl380.c
     ../pcmcia/pcmcia.c
+    ../pcmcia/pcic_exca.c
     ../pcmcia/pcic_pd6722.c
+    ../pcmcia/pcic_pd6729.c
     ../pcmcia/net_te100pc16.c
     ../pcmcia/pccard_cis.c
     ../pcmcia/pccard_mfc.c

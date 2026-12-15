@@ -174,10 +174,13 @@ ps2_write(void *priv)
     dev->port->out_new = -1;
     kbc_at_dev_queue_reset(dev, 1);
 
-    if (dev->mode & MODE_ECHO)
-        kbc_at_dev_queue_add(dev, val, 0);
-
     dev->state = DEV_STATE_MAIN_OUT;
+
+    if ((dev->mode & MODE_ECHO) && (val != 0xec) && (val != 0xff)) {
+        kbc_at_dev_queue_add(dev, val, 0);
+        mouse_clear_coords();
+        return;
+    }
 
     if (dev->flags & FLAG_CTRLDAT) {
         dev->flags &= ~FLAG_CTRLDAT;
@@ -268,12 +271,16 @@ ps2_write(void *priv)
             case 0xec: /* clear echo */
                 mouse_ps2_log("%s: Clear echo\n", dev->name);
                 dev->mode &= ~MODE_ECHO;
+                /* The Microsoft IntelliMouse 1.1A disables data reporting
+                   even when this command is issued outside echo mode. */
+                mouse_scan = 0;
                 kbc_at_dev_queue_add(dev, 0xfa, 0); /* ACK for command byte */
                 break;
 
             case 0xee: /* set echo */
                 mouse_ps2_log("%s: Set echo\n", dev->name);
                 dev->mode |= MODE_ECHO;
+                mouse_scan = 0;
                 kbc_at_dev_queue_add(dev, 0xfa, 0); /* ACK for command byte */
                 break;
 

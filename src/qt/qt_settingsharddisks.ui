@@ -28,7 +28,7 @@
    </property>
 
    <item>
-    <widget class="SelectableOnlyTreeView" name="treeView">
+    <widget class="DriveTreeView" name="treeView">
      <property name="editTriggers">
       <set>QAbstractItemView::NoEditTriggers</set>
      </property>
@@ -163,14 +163,14 @@
      <item>
       <widget class="QPushButton" name="pushButtonNew">
        <property name="text">
-        <string>&amp;New…</string>
+        <string>&amp;Add new…</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QPushButton" name="pushButtonExisting">
        <property name="text">
-        <string>&amp;Existing…</string>
+        <string>Add &amp;existing…</string>
        </property>
       </widget>
      </item>
@@ -187,9 +187,9 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>SelectableOnlyTreeView</class>
+   <class>DriveTreeView</class>
    <extends>QTreeView</extends>
-   <header>qt_selectableonlytreeview.hpp</header>
+   <header>qt_drivetreeview.hpp</header>
   </customwidget>
  </customwidgets>
  <resources/>

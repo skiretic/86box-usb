@@ -156,7 +156,8 @@ typedef struct pc98_rtc_t {
     uint8_t clk;
     uint8_t data_in;
     uint8_t data_out;
-    uint8_t shift[7];
+    uint8_t  shift[7];
+    uint64_t tp_period_ns; /* timing pulse period, 0 = none */
 } pc98_rtc_t;
 
 /* Battery-backed clock in the machine's NVR file: the chip's six time bytes,
@@ -311,6 +312,7 @@ typedef struct pc98_mb_t {
     uint8_t       sdip[24];
     uint8_t       sdip_bank;
     uint8_t       display_frequency;
+    uint8_t       vx_f0_mode; /* 00F0h readback bits 1 and 2 */
     uint8_t       bx4_clock_ctrl[2]; /* [0] 9894h, [1] 9892h */
     uint8_t       bx4_cpu_mode; /* 0534h, see pc98_bx4_cpu_mode_out() */
     uint8_t       bx4_cpu_mode_reset; /* bit 0 changed: CLI/HLT resets the CPU */
@@ -404,6 +406,8 @@ typedef struct pc98_mb_t {
     uint8_t    rtc_ext_mode; /* 0022h: uPD4993 extended-mode switch (bit 4) */
     uint8_t    cal_irq_ctrl; /* 0128h: calendar timer interrupt control */
     pc98_rtc_t rtc;
+    pc_timer_t rtc_tp_timer;
+    uint64_t   rtc_tp_cur_ns;
     nvr_t      nvr;
     uint8_t    rs_irq_mask;
     uint8_t    rs_irq_pending;
@@ -437,6 +441,8 @@ typedef struct pc98_mb_t {
 
     mutex_t   *kbd_lock;
     pc_timer_t kbd_timer;
+    pc_timer_t help_hold_timer; /* releases the HELP held by a setup reset */
+    uint8_t    help_held;
     uint8_t   *kbd_fifo;
     size_t   kbd_rp;
     size_t   kbd_count;
@@ -682,6 +688,24 @@ pc98_kbd_queue(pc98_mb_t *d, uint8_t value)
     d->kbd_count++;
 }
 
+/* Set by the UI for the next hard reset only: the machine powers on with HELP
+ * held down, as on the real boards, whose setup menu (and with it the
+ * software DIP switches) is reached only by holding HELP at power-on.
+ * Holding a host key through a hard reset does not work: the reset
+ * confirmation and the focus changes release every host key, and the ITF
+ * looks for HELP only within a few milliseconds of its keyboard reset. */
+static volatile int pc98_help_at_reset;
+
+#define PC98_HELP_CODE    0x3fu
+#define PC98_HELP_HOLD_MS 3000u
+
+void
+machine_pc98_hard_reset_setup(void)
+{
+    pc98_help_at_reset = 1;
+    pc_reset_hard();
+}
+
 /* Called with kbd_lock held. Always restore the physical host Shift state
  * before the next event, including when another ordinary key is held. */
 static void
@@ -696,6 +720,20 @@ pc98_kbd_make(pc98_mb_t *d, uint8_t code, int shift)
         pc98_kbd_queue(d, shift ? 0xf0 : 0x70);
 }
 
+static void
+pc98_help_hold_tick(void *priv)
+{
+    pc98_mb_t *d = (pc98_mb_t *) priv;
+
+    thread_wait_mutex(d->kbd_lock);
+    if (d->help_held) {
+        d->help_held = 0;
+        if (--d->kbd_code_users[PC98_HELP_CODE] == 0)
+            pc98_kbd_queue(d, PC98_HELP_CODE | 0x80u);
+    }
+    thread_release_mutex(d->kbd_lock);
+}
+
 /* Keyboard reset: the keyboard drops its pending bytes, then rescans its
  * matrix and reports every key still down as a fresh make, shift keys first.
  * The ITF depends on that: it resets the keyboard with a BREAK and gives the
@@ -705,6 +743,12 @@ static void
 pc98_kbd_clear(pc98_mb_t *d)
 {
     thread_wait_mutex(d->kbd_lock);
+    /* A make can already be in the 8251 while its break is still queued
+     * behind it (IRQ1 masked). Discard that unread byte with the FIFO so
+     * the rescan below starts with a clean receiver and IRQ line. */
+    if (d->usart_kbd && (i8251_get_status(d->usart_kbd) & I8251_ST_RXRDY))
+        (void) i8251_read_ctl(d->usart_kbd, 0);
+
     d->kbd_rp = d->kbd_count = 0;
     d->kbd_cmd               = 0;
     d->kbd_ext_mode          = 0;
@@ -1434,6 +1478,30 @@ pc98_rtc_strobe(pc98_rtc_t *r, nvr_t *nvr)
             break;
         case PC98_RTC_TIME_READ:
             pc98_rtc_capture_time(r);
+            break;
+        case 4: /* TP = 64 Hz */
+            r->tp_period_ns = 15625000u;
+            break;
+        case 5: /* 256 Hz */
+            r->tp_period_ns = 3906250u;
+            break;
+        case 6: /* 2048 Hz */
+            r->tp_period_ns = 488281u;
+            break;
+        case 7: /* 4096 Hz */
+            r->tp_period_ns = 244141u;
+            break;
+        case 8: /* 1 s */
+            r->tp_period_ns = 1000000000u;
+            break;
+        case 9: /* 10 s */
+            r->tp_period_ns = 10000000000ULL;
+            break;
+        case 10: /* 30 s */
+            r->tp_period_ns = 30000000000ULL;
+            break;
+        case 11: /* 60 s */
+            r->tp_period_ns = 60000000000ULL;
             break;
         default:
             break;
@@ -3462,14 +3530,38 @@ pc98_protect_mem_out(uint16_t port, uint8_t val, void *priv)
 }
 
 static void
+pc98_rtc_tp_tick(void *priv)
+{
+    pc98_mb_t *d = (pc98_mb_t *) priv;
+
+    if (d->rtc_tp_cur_ns == 0)
+        return;
+    timer_advance_u64(&d->rtc_tp_timer, (uint64_t) ((double) d->rtc_tp_cur_ns * (double) TIMER_USEC / 1000.0));
+    if (d->cal_irq_ctrl & 1u)
+        picint(1u << 15);
+}
+
+/* Reprogram the timing pulse generator after a command strobe. */
+static void
+pc98_rtc_tp_update(pc98_mb_t *d)
+{
+    if (d->rtc.tp_period_ns == d->rtc_tp_cur_ns)
+        return;
+    d->rtc_tp_cur_ns = d->rtc.tp_period_ns;
+    if (d->rtc_tp_cur_ns == 0)
+        timer_disable(&d->rtc_tp_timer);
+    else
+        timer_on_auto(&d->rtc_tp_timer, (double) d->rtc_tp_cur_ns / 1000.0);
+}
+
+static void
 rtc_out(uint16_t port, uint8_t val, void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
     (void) port;
-    if (d->rtc_ext_mode & 0x10u)
-        return;
     d->rtc_ctrl = val;
     pc98_rtc_write(&d->rtc, &d->nvr, val);
+    pc98_rtc_tp_update(d);
 }
 
 static uint8_t
@@ -4471,7 +4563,13 @@ pc98_cpu_reset_out(uint16_t port, uint8_t val, void *priv)
 {
     pc98_mb_t *d = (pc98_mb_t *) priv;
     (void) port;
-    (void) val;
+
+    /* VX ITFs write 00h for the 286 and 07h for the V30. Undocumented
+     * 9801/9821 (io_cpu.txt) maps write bit 0 to read bit 1 and suggests
+     * bit 2 selects the refresh mode. Latch the request across CPU reset
+     * without switching the running CPU core or changing DRAM timing. */
+    if (d->model == PC98_MODEL_VX)
+        d->vx_f0_mode = (uint8_t) (((val & 1u) << 1) | (val & 4u));
 
     pc9801_video_memsw_commit(d->video_dev);
     d->bx4_cpu_mode_reset = 0;
@@ -4684,6 +4782,18 @@ pc98_cpu_itf_in(uint16_t port, void *priv)
     pc98_mb_t *d = (pc98_mb_t *) priv;
     (void) port;
 
+    /* APC ITF F800:128A tests bit 0 after a RAM write. Assume standard
+     * onboard RAM (bits 3 and 0) and leave the unverified high bits clear. */
+    if (d->model == PC98_MODEL_VX)
+        return 0x09 | d->vx_f0_mode;
+
+    /* A DA with the DA-35 interface but no drive reads C9h in DOS.
+     * The DA ITF (F800:185B) tests active-low internal SASI (bit 5)
+     * and SCSI (bit 6) presence. We emulate neither internal interface,
+     * so set bit 5 too. C-Bus cards do not change these signals. */
+    if (d->model == PC98_MODEL_DA)
+        return 0xe9;
+
     /* BX4: bits 5 and 6 are active-low drive presence for the two IDE banks
      * (0432h).  ITF F800:19DF turns them into the IDE BIOS's drive bitmap
      * (bit 5 -> bit 0, bank 0's master; bit 6 -> bit 2, bank 1's master) and
@@ -4765,12 +4875,9 @@ pc98_install_io(pc98_mb_t *d)
     io_sethandler(0xcc, 1, fdc_in, NULL, NULL, fdc_out, NULL, NULL, d);
     io_sethandler(0x04be, 1, fdc_in, NULL, NULL, fdc_out, NULL, NULL, d);
 
-    if (PC98_MODEL_IS_486(d->model)) {
-        io_sethandler(0xf0, 1, pc98_cpu_itf_in, NULL, NULL, pc98_cpu_reset_out, NULL, NULL, d);
-        if (d->model == PC98_MODEL_BX4)
-            io_sethandler(0xf1, 1, NULL, NULL, NULL, pc98_ide_f1_out, NULL, NULL, d);
-    } else
-        io_sethandler(0xf0, 1, NULL, NULL, NULL, pc98_cpu_reset_out, NULL, NULL, d);
+    io_sethandler(0xf0, 1, pc98_cpu_itf_in, NULL, NULL, pc98_cpu_reset_out, NULL, NULL, d);
+    if (d->model == PC98_MODEL_BX4)
+        io_sethandler(0xf1, 1, NULL, NULL, NULL, pc98_ide_f1_out, NULL, NULL, d);
 
     io_sethandler(0xf2, 1, a20_in, NULL, NULL, a20_out, NULL, NULL, d);
     if (d->model != PC98_MODEL_VX)
@@ -4863,6 +4970,8 @@ pc98_mb_reset(void *priv)
     pc98_mb_t *d = (pc98_mb_t *) priv;
     pc9801_video_memsw_commit(d->video_dev);
     d->sdip_bank = d->display_frequency = 0;
+    if (d->model == PC98_MODEL_VX)
+        d->vx_f0_mode = (cpu_s && (cpu_s->cpu_type < CPU_286)) ? 0x06 : 0x00;
     d->bx4_clock_ctrl[0] = d->bx4_clock_ctrl[1] = 0;
     d->bx4_cpu_mode       = 0;
     d->bx4_cpu_mode_reset = 0;
@@ -4944,6 +5053,8 @@ pc98_mb_reset(void *priv)
     d->cal_irq_ctrl = 0;
     picintc(1u << 15);
     pc98_rtc_reset(&d->rtc);
+    d->rtc_tp_cur_ns = 0;
+    timer_disable(&d->rtc_tp_timer);
     d->rs_irq_mask = d->rs_irq_pending = 0;
     d->rs_ext_irq_ctrl = d->rs_ext_ctrl = d->rs_fcr = d->rs_vfast = 0;
     d->rs_iir_toggle = d->rs_msr_delta = d->rs_sig_irq_latched = 0;
@@ -4951,6 +5062,17 @@ pc98_mb_reset(void *priv)
     pc98_rs_update_clock(d);
     d->kbd_leds = 0;
     pc98_kbd_update_leds(d);
+    if (pc98_help_at_reset) {
+        /* Down before the keyboard reset below, which reports it as held. */
+        pc98_help_at_reset = 0;
+        thread_wait_mutex(d->kbd_lock);
+        if (!d->help_held) {
+            d->help_held = 1;
+            d->kbd_code_users[PC98_HELP_CODE]++;
+        }
+        thread_release_mutex(d->kbd_lock);
+        timer_set_delay_u64(&d->help_hold_timer, (uint64_t) PC98_HELP_HOLD_MS * 1000ULL * TIMER_USEC);
+    }
     pc98_kbd_clear(d);
     for (uint8_t ch = 0; ch < 4; ch++) {
         dma[ch].page_h = 0;
@@ -5043,6 +5165,8 @@ pc98_mb_close(void *priv)
     timer_disable(&d->ready_poll_timer);
     timer_disable(&d->mouse_timer);
     timer_disable(&d->kbd_timer);
+    timer_disable(&d->help_hold_timer);
+    timer_disable(&d->rtc_tp_timer);
     if (mouse_type == MOUSE_TYPE_INTERNAL)
         mouse_set_poll(NULL, NULL);
     pc98_soft_acquire();
@@ -5098,6 +5222,8 @@ pc98_mb_init(const device_t *info)
     timer_set_delay_u64(&d->ready_poll_timer, 1000ULL * TIMER_USEC);
     timer_add(&d->mouse_timer, pc98_mouse_tick, d, 0);
     timer_add(&d->kbd_timer, pc98_kbd_tick, d, 0);
+    timer_add(&d->help_hold_timer, pc98_help_hold_tick, d, 0);
+    timer_add(&d->rtc_tp_timer, pc98_rtc_tp_tick, d, 0);
     timer_set_delay_u64(&d->kbd_timer, (uint64_t) (PC98_KBD_BYTE_US * TIMER_USEC));
     if (mouse_type == MOUSE_TYPE_INTERNAL) {
         mouse_set_buttons(2);

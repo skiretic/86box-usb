@@ -21,7 +21,7 @@
  *          Copyright 2017-2019 Fred N. van Kempen.
  *          Copyright 2018-2019 David Hrdlička.
  *          Copyright 2021      Andreas J. Reichel.
- *          Copyright 2021-2025 Jasmine Iwanek.
+ *          Copyright 2021-2026 Jasmine Iwanek.
  *          Copyright 2026      Marcos Alves.
  *
  * NOTE:    Forcing config files to be in Unicode encoding breaks
@@ -529,6 +529,8 @@ load_monitor(ini_section_t section, monitor_settings_t *settings)
                &settings->mon_window_w, &settings->mon_window_h);
         settings->mon_window_maximized = !!ini_section_get_int(section, "window_maximized", 0);
     }
+    /* Whether a window is shown is not part of its remembered geometry. */
+    settings->mon_window_hidden = !!ini_section_get_int(section, "window_hidden", 0);
 }
 
 monitor_settings_t *
@@ -863,6 +865,9 @@ load_machine(void)
     if (IS_ARCH(machine, MACHINE_PC98) && mem_size < machine_get_min_ram(machine))
         mem_size = machine_get_min_ram(machine);
 
+    mem_ecc      = machine_has_flags_64(machine, MACHINE_ECC) && ini_section_get_int(cat, "mem_ecc", 0);
+    mem_ecc_rate = ini_section_get_int(cat, "mem_ecc_rate", 0);
+
     cpu_use_dynarec = !!ini_section_get_int(cat, "cpu_use_dynarec", 0);
     fpu_softfloat = !!ini_section_get_int(cat, "fpu_softfloat", 0);
     if ((fpu_type != FPU_NONE) && machine_has_flags(machine, MACHINE_SOFTFLOAT_ONLY))
@@ -1135,6 +1140,16 @@ load_input_devices(void)
         config_known(joystick_type[joy_insn], STRING_UNSUPPORTED_JOYSTICK, p);
 
     uint8_t gp = 0;
+
+    for (int js = 0; js < MAX_JOYSTICKS; js++) {
+        sprintf(temp, "joystick_%i_creative_model", js);
+        p = ini_section_get_string(cat, temp, NULL);
+        joystick_state[gp][js].creative_pad_model = CREATIVE_PAD_COBRA;
+        if (p && !strcmp(p, "gamepad_i"))
+            joystick_state[gp][js].creative_pad_model = CREATIVE_PAD_GAMEPAD_I;
+        else if (p && strcmp(p, "cobra"))
+            pclog("Unknown Creative gamepad model '%s' for joystick %i; using Cobra\n", p, js);
+    }
 
     for (int js = 0; js < joystick_get_max_joysticks(joystick_type[joy_insn]); js++) {
         sprintf(temp, "joystick_%i_nr", js);
@@ -1675,6 +1690,12 @@ load_image_file(char *dest, char *p, uint8_t *ui_wp)
         prefix = "wp://";
         if (ui_wp != NULL)
             *ui_wp = 1;
+    } else if (strstr(p, "hsf://") == p) {
+        p += 6;
+        prefix = "hsf://";
+    } else if (strstr(p, "udf://") == p) {
+        p += 6;
+        prefix = "udf://";
     } else if ((ui_wp != NULL) && *ui_wp)
         prefix = "wp://";
 
@@ -2534,6 +2555,12 @@ load_floppy_and_cdrom_drives(void)
         sprintf(temp, "cdrom_%02i_scsi_id", c + 1);
         ini_section_delete_var(cat, temp);
 
+        sprintf(temp, "cdrom_%02i_pd_one_lun", c + 1);
+        cdrom[c].pd_one_lun = !!ini_section_get_int(cat, temp, 0);
+
+        sprintf(temp, "cdrom_%02i_pd_lun_1f_quirk", c + 1);
+        cdrom[c].pd_lun_1f_quirk = !!ini_section_get_int(cat, temp, 0);
+
         sprintf(temp, "cdrom_%02i_image_path", c + 1);
         p = ini_section_get_string(cat, temp, "");
 
@@ -3231,7 +3258,17 @@ load_other_peripherals(void)
     /* The PC Card controller and the card in each socket. */
     {
         ini_section_t pc = ini_find_section(config, "PCMCIA");
-        pcmcia_enabled   = !!ini_section_get_int(pc, "controller", 0);
+        /* The PC Card bridge's internal name, or none; "1", from before
+           there was a choice, is the CL-PD6722. */
+        {
+            const int   has_int = machine_get_pcmcia_device(machine) != NULL;
+            const char *ctl     = ini_section_get_string(pc, "controller", has_int ? "internal" : "none");
+            pcmcia_enabled         = strcmp(ctl, "none") && strcmp(ctl, "0");
+            pcmcia_controller_type = pcmcia_enabled ? pcmcia_controller_get_from_internal_name(ctl) : 0;
+            /* "internal" on a machine without its own controller: none. */
+            if (pcmcia_enabled && pcmcia_controller_is_internal(pcmcia_controller_type) && !has_int)
+                pcmcia_enabled = 0;
+        }
         for (int s = 0; s < PCMCIA_SOCKETS; s++) {
             char key[32];
             sprintf(key, "socket_%c", 'a' + s);
@@ -3542,6 +3579,8 @@ config_load(void)
         /* Unmute the CD audio on the first CD-ROM drive. */
         cdrom[0].sound_on = 1;
         mem_size          = 64;
+        mem_ecc           = 0;
+        mem_ecc_rate      = 0;
         isartc_type       = 0;
         for (i = 0; i < ISAROM_MAX; i++)
             isarom_type[i] = 0;
@@ -4084,6 +4123,11 @@ save_monitor_section(const char *name, const monitor_settings_t *ms)
         ini_section_delete_var(cat, "window_maximized");
     }
 
+    if (ms->mon_window_hidden)
+        ini_section_set_int(cat, "window_hidden", 1);
+    else
+        ini_section_delete_var(cat, "window_hidden");
+
     ini_delete_section_if_empty(config, cat);
 }
 
@@ -4164,6 +4208,16 @@ save_machine(void)
     /* Write the mem_size explicitly to the setttings in order to help managers
        to display it without having the actual machine table. */
     ini_section_set_int(cat, "mem_size", mem_size);
+
+    if (mem_ecc == 0)
+        ini_section_delete_var(cat, "mem_ecc");
+    else
+        ini_section_set_int(cat, "mem_ecc", mem_ecc);
+
+    if (mem_ecc_rate == 0)
+        ini_section_delete_var(cat, "mem_ecc_rate");
+    else
+        ini_section_set_int(cat, "mem_ecc_rate", mem_ecc_rate);
 
     ini_section_set_int(cat, "cpu_use_dynarec", cpu_use_dynarec);
 
@@ -4330,6 +4384,15 @@ save_input_devices(void)
     ini_section_set_string(cat, "tablet_type", tablet_get_internal_name(tablet_type));
 
     uint8_t joy_insn = 0;
+    for (int js = 0; js < MAX_JOYSTICKS; js++) {
+        sprintf(temp, "joystick_%i_creative_model", js);
+        if ((joystick_type[joy_insn] == joystick_get_from_internal_name("creative_cobra")) &&
+            (joystick_state[0][js].creative_pad_model == CREATIVE_PAD_GAMEPAD_I))
+            ini_section_set_string(cat, temp, "gamepad_i");
+        else
+            ini_section_delete_var(cat, temp);
+    }
+
     if (!joystick_type[joy_insn]) {
         ini_section_delete_var(cat, "joystick_type");
 
@@ -4761,6 +4824,12 @@ save_image_file(char *cat, char *var, char *src)
     if (strstr(src, "wp://") == src) {
         src    += 5;
         prefix  = "wp://";
+    } else if (strstr(src, "hsf://") == src) {
+        src    += 6;
+        prefix  = "hsf://";
+    } else if (strstr(src, "udf://") == src) {
+        src    += 6;
+        prefix  = "udf://";
     }
 
     if (strstr(src, "ioctl://") == src)
@@ -5063,7 +5132,9 @@ save_other_peripherals(void)
     {
         ini_section_t pc = ini_find_or_create_section(config, "PCMCIA");
         if (pcmcia_enabled)
-            ini_section_set_int(pc, "controller", 1);
+            ini_section_set_string(pc, "controller", (char *) pcmcia_controller_get_internal_name(pcmcia_controller_type));
+        else if (machine_get_pcmcia_device(machine) != NULL)
+            ini_section_set_string(pc, "controller", "none"); /* not the default here */
         else
             ini_section_delete_var(pc, "controller");
         for (int s = 0; s < PCMCIA_SOCKETS; s++) {
@@ -5556,6 +5627,18 @@ save_floppy_and_cdrom_drives(void)
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp, hdd_lpt_bridge_get_internal_name(cdrom[c].lpt_bridge));
+
+        sprintf(temp, "cdrom_%02i_pd_one_lun", c + 1);
+        if ((cdrom[c].bus_type == 0) || !cdrom_is_pd(cdrom[c].type) || !cdrom[c].pd_one_lun)
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_int(cat, temp, cdrom[c].pd_one_lun);
+
+        sprintf(temp, "cdrom_%02i_pd_lun_1f_quirk", c + 1);
+        if ((cdrom[c].bus_type == 0) || !cdrom_is_pd(cdrom[c].type) || !cdrom[c].pd_lun_1f_quirk)
+            ini_section_delete_var(cat, temp);
+        else
+            ini_section_set_int(cat, temp, cdrom[c].pd_lun_1f_quirk);
 
         sprintf(temp, "cdrom_%02i_image_path", c + 1);
         if ((cdrom[c].bus_type == 0) || (strlen(cdrom[c].image_path) == 0))

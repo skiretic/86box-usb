@@ -36,6 +36,7 @@
 #include <86box/mem.h>
 #include <86box/plat.h>
 #include <86box/thread.h>
+#include <86box/ui.h>
 #include <86box/usb.h>
 #include <86box/usb_dev.h>
 #include <86box/usb_log.h>
@@ -504,7 +505,9 @@ usb_flash_new(const char *fn, uint8_t wp)
     /* The capacity is the whole blocks in the file; the file is never
        resized. */
     if ((dev->fp == NULL) || (size < FLASH_BLOCK) || ((size / FLASH_BLOCK) > 0xffffffffLL)) {
-        pclog("USB flash drive: cannot use image \"%s\"\n", fn);
+        char msg[512];
+        snprintf(msg, sizeof(msg), "USB flash drive: cannot use image \"%s\"\n", fn);
+        ui_msgbox_header(MBX_WARNING, NULL, msg);
         if (dev->fp != NULL)
             fclose(dev->fp);
         free(dev);
@@ -852,25 +855,28 @@ usb_flash_reconcile(int at_reset)
             continue;
         }
         memcpy(s->label, e->label, USB_PORT_LABEL);
-        if (usb_port_attach(&s->bot.usb, e->label))
-            usb_trace(USB_LOG_REG, -1, "USB flash drive %s: plugged into port %s", e->fn, e->label);
-        else if (at_reset && usb_attach_quiet(&s->bot.usb)) {
-            usb_port_label(&s->bot.usb, label, sizeof(label));
-            memcpy(s->label, label, USB_PORT_LABEL);
-            thread_wait_mutex(usb_flash_mutex);
-            for (int c = 0; c < USB_PORTS_MAX; c++) {
-                if (!strcmp(usb_flash_cfg[c].label, e->label) && !strcmp(usb_flash_cfg[c].fn, e->fn))
-                    snprintf(usb_flash_cfg[c].label, USB_PORT_LABEL, "%s", label);
+        if (!usb_port_attach(&s->bot.usb, e->label)) {
+            if (at_reset && usb_attach_quiet(&s->bot.usb)) {
+                usb_port_label(&s->bot.usb, label, sizeof(label));
+                memcpy(s->label, label, USB_PORT_LABEL);
+                thread_wait_mutex(usb_flash_mutex);
+                for (int c = 0; c < USB_PORTS_MAX; c++) {
+                    if (!strcmp(usb_flash_cfg[c].label, e->label) && !strcmp(usb_flash_cfg[c].fn, e->fn))
+                        snprintf(usb_flash_cfg[c].label, USB_PORT_LABEL, "%s", label);
+                }
+                thread_release_mutex(usb_flash_mutex);
+            } else {
+                char msg[8192];
+                snprintf(msg, sizeof(msg), "USB flash drive %s: port %s is not free\n", e->fn, e->label);
+                ui_msgbox_header(MBX_WARNING, NULL, msg);
+                usb_dev_remove(&s->bot.usb);
+                fclose(s->fp);
+                free(s);
+                usb_flash_cfg_drop(e, at_reset);
+                continue;
             }
-            thread_release_mutex(usb_flash_mutex);
-        } else {
-            pclog("USB flash drive %s: port %s is not free\n", e->fn, e->label);
-            usb_dev_remove(&s->bot.usb);
-            fclose(s->fp);
-            free(s);
-            usb_flash_cfg_drop(e, at_reset);
-            continue;
-        }
+        } else
+            usb_trace(USB_LOG_REG, -1, "USB flash drive %s: plugged into port %s", e->fn, e->label);
         usb_flash_sticks[slot] = s;
     }
 

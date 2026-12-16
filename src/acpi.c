@@ -2183,9 +2183,10 @@ acpi_sis5595_usb_smi(void *priv, int level)
 
 /* The OHCI holds its SMI output while an enabled event is pending (OpenHCI
    1.0a s6.5, p. 105 / PDF 119), and the handler clears USBSMI_STS before it
-   exits (SiS 5595 November 1998, p. 150 / PDF 156). Clearing USBSMI_STS, or
-   setting SMI_EN (LEG_EN bit 5), while the output is still high sets the
-   status again and raises SMI#. */
+   exits (SiS 5595 November 1998, p. 150 / PDF 156). A LEG_EN write with
+   USBSMI_EN set while the output is still high sets USBSMI_STS again if it
+   is clear, or if SMI_EN (LEG_EN bit 5) goes from off to on, and raises
+   SMI#. */
 static void
 acpi_sis5595_usb_smi_held(acpi_t *dev, uint8_t old_en)
 {
@@ -2195,6 +2196,36 @@ acpi_sis5595_usb_smi_held(acpi_t *dev, uint8_t old_en)
         dev->regs.leg_sts |= 0x40;
         acpi_sis5595_smi_raise(dev);
     }
+}
+
+/* A LEG_STS write that clears USBSMI_STS while the OHCI's SMI output is
+   still high finds the source still there: USBSMI_STS is set again, and
+   if SMI_EN is on and SMI_STS is already clear at that write, SMI# goes to
+   the CPU once more, so the source is not lost when the handler exits
+   without servicing the controller.
+
+   SMI_STS is not set again by this. The Award BIOS of the ASUS ME-99 ends
+   its SMI handler by clearing LEG_STS and reading it back until SMI_STS
+   reads clear, so an OHCI event that arrives late in the handler would
+   otherwise keep that loop going forever. The data sheet only says the
+   bit "is set when an SMI# is generated" (SiS 5595 November 1998, p. 150 /
+   PDF 156); it does not say what a source still held at the clear does,
+   so this split is a model, not a documented rule.
+
+   Made from SMM, the SMI# is latched by the processor and taken when RSM
+   leaves SMM (Intel Architecture Software Developer's Manual vol. 3, 1999,
+   p. 12-2 to 12-3 / PDF 404-405), so the handler is entered again and
+   finds USBSMI_STS set. */
+static void
+acpi_sis5595_usb_smi_cleared(acpi_t *dev)
+{
+    if (!dev->usb_smi_level || !(dev->regs.leg_en & 0x40) ||
+        (dev->regs.leg_sts & 0x40))
+        return;
+
+    dev->regs.leg_sts |= 0x40;
+    if ((dev->regs.leg_en & 0x20) && !(dev->regs.leg_sts & 0x20))
+        smi_raise();
 }
 
 void
@@ -2344,7 +2375,7 @@ acpi_reg_write_sis_5595(int size, uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x30:
             dev->regs.leg_sts &= ~val;
-            acpi_sis5595_usb_smi_held(dev, dev->regs.leg_en);
+            acpi_sis5595_usb_smi_cleared(dev);
             break;
         case 0x31:
             old = dev->regs.leg_en;

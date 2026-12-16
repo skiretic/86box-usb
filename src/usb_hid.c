@@ -583,7 +583,17 @@ static const uint8_t hid_kbd_dev_desc[18] = {
     0x00, 0x00, 0x00,
     8,          /* bMaxPacketSize0: the only size allowed at low speed (USB 1.1 s5.5.3, p. 37 / PDF 53) */
     0x00, 0x00, /* idVendor */
-    0x02, 0x00, /* idProduct */
+    /* idProduct (USB 1.1 s9.6.1, p. 198 / PDF 214). The keyboard was a
+       one-interface device as product 0002h and gained its second interface
+       later; this product ID is new for that two-interface layout. Windows
+       reuses the driver it installed for a vendor and product ID when the
+       device has no serial number, so a guest that met the one-interface
+       keyboard would load its HID driver on the whole two-interface device
+       instead of the composite parent that serves each interface: Windows
+       98 SE then fails the device and disables its port. A new ID makes the
+       guest install it as new hardware. A new bcdDevice would not do: the
+       revision is not part of the key Windows stores the driver under. */
+    0x08, 0x00,
     0x00, 0x01, /* bcdDevice */
     1, 2, 0,    /* iManufacturer, iProduct, iSerialNumber */
     1           /* bNumConfigurations */

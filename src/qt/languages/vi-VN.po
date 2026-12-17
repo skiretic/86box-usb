@@ -2411,6 +2411,9 @@ msgstr ""
 msgid "QCOW2 images"
 msgstr ""
 
+msgid "Differencing QCOW2 image"
+msgstr ""
+
 msgid "(N/A)"
 msgstr "(Không có)"
 
@@ -2641,6 +2644,12 @@ msgstr "Tạo…"
 
 msgid "Host CD/DVD Drive (%1)"
 msgstr "Máy chủ CD/DVD Drive (%1)"
+
+msgid "The drive is in use by another application. Close it and select the drive again."
+msgstr ""
+
+msgid "The drive cannot be opened. See the log for more information."
+msgstr ""
 
 msgid "Unknown Bus"
 msgstr "Bus không xác định"
@@ -6500,4 +6509,7 @@ msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
 msgstr ""
 
 msgid "Failed to read the parent image."
+msgstr ""
+
+msgid "The parent image of this disk image cannot be read."
 msgstr ""

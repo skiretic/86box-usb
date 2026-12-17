@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"PO-Revision-Date: 2026-12-16 21:21+0000\n"
+"PO-Revision-Date: 2026-12-17 19:02+0000\n"
 "Last-Translator: sharkbyte16 <mjacobs74@protonmail.com>\n"
 "Language-Team: Dutch <https://weblate.86box.net/projects/86box/86box/nl/>\n"
 "Language: nl-NL\n"
@@ -2468,6 +2468,9 @@ msgstr "QCOW2-schijfkopie"
 msgid "QCOW2 images"
 msgstr "QCOW2-schijfkopieën"
 
+msgid "Differencing QCOW2 image"
+msgstr "QCOW2-verschilschijfkopie"
+
 msgid "(N/A)"
 msgstr "(N/B)"
 
@@ -2712,6 +2715,12 @@ msgstr "Aanmaken…"
 
 msgid "Host CD/DVD Drive (%1)"
 msgstr "Host CD/DVD-station (%1)"
+
+msgid "The drive is in use by another application. Close it and select the drive again."
+msgstr "Het station is in gebruik door een ander programma. Sluit dat programma en selecteer het station opnieuw."
+
+msgid "The drive cannot be opened. See the log for more information."
+msgstr "Het station kan niet worden geopend. Zie het logboek voor meer informatie."
 
 msgid "Unknown Bus"
 msgstr "Onbekende bus"
@@ -6661,9 +6670,6 @@ msgstr "Joystickpoort op 1480h"
 msgid "Sound BIOS at CC000H (SW4 off)"
 msgstr "Sound-BIOS op CC000H (SW4 uit)"
 
-msgid "NEC PC-9801-118"
-msgstr "NEC PC-9801-118"
-
 msgid "PnP assigned"
 msgstr "Toegewezen door PnP"
 
@@ -6743,3 +6749,7 @@ msgstr ""
 
 msgid "Failed to read the parent image."
 msgstr "Kan de bovenliggende schijfkopie niet lezen."
+
+msgid "The parent image of this disk image cannot be read."
+msgstr ""
+"De bovenliggende schijfkopie van deze schijfkopie kan niet worden gelezen."

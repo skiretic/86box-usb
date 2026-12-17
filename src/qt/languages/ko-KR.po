@@ -2444,6 +2444,9 @@ msgstr ""
 msgid "QCOW2 images"
 msgstr ""
 
+msgid "Differencing QCOW2 image"
+msgstr ""
+
 msgid "(N/A)"
 msgstr "(해당 없음)"
 
@@ -2695,6 +2698,12 @@ msgstr "만들기…"
 
 msgid "Host CD/DVD Drive (%1)"
 msgstr "호스트 CD/DVD 드라이브 (%1)"
+
+msgid "The drive is in use by another application. Close it and select the drive again."
+msgstr ""
+
+msgid "The drive cannot be opened. See the log for more information."
+msgstr ""
 
 msgid "Unknown Bus"
 msgstr "알 수 없는 버스"
@@ -6555,4 +6564,7 @@ msgid "A differencing QCOW2 image needs a QCOW2, VHD or raw parent image."
 msgstr ""
 
 msgid "Failed to read the parent image."
+msgstr ""
+
+msgid "The parent image of this disk image cannot be read."
 msgstr ""

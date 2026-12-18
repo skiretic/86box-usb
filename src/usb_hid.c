@@ -1817,9 +1817,9 @@ const device_t tablet_usb_device = {
    Windows XP's gckernel.sys and DirectInput maps, and the Game Pad, which they
    leave out, follows its successor. The later Logitech models take their
    controls from those maps and Linux's adi driver, and their field widths are
-   estimates, except the WingMan Extreme Digital 3D and WingMan Formula
-   (Yellow): their reports are laid out as Logitech's own WingMan drivers
-   take the real units' reports apart (see their rows). The others are estimates from reviews, or from similar products where
+   estimates, except the WingMan Extreme Digital 3D, Formula (Yellow) and
+   Gamepad Extreme: their reports are laid out as Logitech's own WingMan
+   drivers take the real units' reports apart (see their rows). The others are estimates from reviews, or from similar products where
    nothing could be found.
 
    The 86Box pads copy no product. Most are the usual low-speed class devices
@@ -2364,12 +2364,21 @@ static const hid_pad_model_t hid_pad_models[] = {
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 0,
-        .num_fields   = 4,
+        .num_fields   = 7,
         .fields       = {
-            { HID_FIELD_ANALOG, HID_USAGE_X, 8, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_Y, 8, 1 },
+            /* The 5-byte report Logitech's WingMan drivers take apart at
+               fixed bit positions: the D-pad in the low nibble of byte 0
+               and the first four buttons above it, X and Y in 10 bits
+               each, four unused bits, then up to eight more buttons in
+               byte 4. Modeled from that driver, as no descriptor from a
+               real unit is at hand. */
             { HID_FIELD_HAT, 0, 8, 0 },
-            { HID_FIELD_BUTTONS, 0, 11, 0 }
+            { HID_FIELD_BUTTONS, 0, 4, 0 },
+            { HID_FIELD_ANALOG, HID_USAGE_X, 10, 1 },
+            { HID_FIELD_ANALOG, HID_USAGE_Y, 10, 1 },
+            { HID_FIELD_CONSTANT, 0, 4, 0 },
+            { HID_FIELD_BUTTONS, 0, 7, 0 },
+            { HID_FIELD_CONSTANT, 0, 1, 0 }
         }
     },
     [HID_PAD_LOGITECH_WINGMAN_GAMEPAD] = {

@@ -2063,10 +2063,8 @@ static const hid_pad_model_t hid_pad_models[] = {
         .physical     = 1,
         .num_fields   = 3,
         .fields       = {
-            /* Modeled unsigned: no descriptor from a real unit is at
-               hand, and Windows 98's default calibration reads only 0 to
-               Logical Maximum (see the 6-axis model), so a signed range
-               would not have worked there. Each value sits in a field
+            /* Modeled unsigned, since no descriptor from a real unit is
+               at hand. Each value sits in a field
                one bit wider than it needs. A field whose Logical Minimum
                is 0 holds an unsigned value (HID 1.11 s5.8, p. 19 /
                PDF 29), but the scaled-value read of the Windows 98 HID

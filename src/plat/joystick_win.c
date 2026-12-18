@@ -347,6 +347,15 @@ joystick_init(void)
         joystick_get_capabilities(rawjoy, joy);
         joystick_get_device_name(rawjoy, joy, info);
 
+        /* The POV values are only written when the device sends its first
+           input report, and 0 means "up" (hundredths of a degree). Start them
+           at -1, the released value win_joystick_handle() stores when the hat
+           is not pressed (low word 0xFFFF, the centered position in the
+           DirectInput DIJOYSTATE structure reference), so an untouched hat
+           does not read as held up until then. */
+        for (int pov_nr = 0; pov_nr < MAX_JOY_POVS; pov_nr++)
+            joy->p[pov_nr] = -1;
+
         joystick_log("joystick_init: %s - %d buttons, %d axes, %d POVs\n",
                      joy->name, joy->nr_buttons, joy->nr_axes, joy->nr_povs);
 

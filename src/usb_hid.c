@@ -1901,6 +1901,15 @@ enum {
     HID_PAD_USB_JOYSTICK_4AXIS_8BUTTON,
 };
 
+/* The named models carry their real vendor and product IDs. The eight
+   generic 86Box models share one product ID, 1209h:86B3h from pid.codes,
+   and differ only in their report descriptors. A host reads the axes,
+   hat and buttons from the report descriptor each time the pad is plugged
+   in, so switching between generic models gives the guest the new layout.
+   Windows does keep a game controller's display name and flags per vendor
+   and product ID, with no revision in the key, so after a switch the
+   Game Controllers list may still name the previous model; a different
+   bcdDevice would not change that. */
 static const hid_pad_model_t hid_pad_models[] = {
     [HID_PAD_COBRA2] = {
         .vid          = 0x041e,
@@ -1920,8 +1929,8 @@ static const hid_pad_model_t hid_pad_models[] = {
         }
     },
     [HID_PAD_GAMEPAD] = {
-        .vid          = 0x0000,
-        .pid          = 0x0007,
+        .vid          = 0x1209,
+        .pid          = 0x86b3,
         .manufacturer = "86Box",
         .product      = "USB Gamepad",
         .usage        = HID_USAGE_GAME_PAD,
@@ -1936,8 +1945,8 @@ static const hid_pad_model_t hid_pad_models[] = {
         }
     },
     [HID_PAD_6AXIS] = {
-        .vid          = 0x0000,
-        .pid          = 0x0008,
+        .vid          = 0x1209,
+        .pid          = 0x86b3,
         .manufacturer = "86Box",
         .product      = "USB Gamepad (6-axis)",
         .usage        = HID_USAGE_GAME_PAD,
@@ -2253,8 +2262,8 @@ static const hid_pad_model_t hid_pad_models[] = {
         }
     },
     [HID_PAD_USB_2AXIS_8BUTTON] = {
-        .vid          = 0x0000,
-        .pid          = 0x0009,
+        .vid          = 0x1209,
+        .pid          = 0x86b3,
         .manufacturer = "86Box",
         .product      = "USB gamepad (2-axis, 8-button)",
         .usage        = HID_USAGE_GAME_PAD,
@@ -2269,8 +2278,8 @@ static const hid_pad_model_t hid_pad_models[] = {
         }
     },
     [HID_PAD_USB_3AXIS_8BUTTON] = {
-        .vid          = 0x0000,
-        .pid          = 0x000a,
+        .vid          = 0x1209,
+        .pid          = 0x86b3,
         .manufacturer = "86Box",
         .product      = "USB gamepad (3-axis, 8-button)",
         .usage        = HID_USAGE_GAME_PAD,
@@ -2286,8 +2295,8 @@ static const hid_pad_model_t hid_pad_models[] = {
         }
     },
     [HID_PAD_USB_4AXIS_8BUTTON] = {
-        .vid          = 0x0000,
-        .pid          = 0x000b,
+        .vid          = 0x1209,
+        .pid          = 0x86b3,
         .manufacturer = "86Box",
         .product      = "USB gamepad (4-axis, 8-button)",
         .usage        = HID_USAGE_GAME_PAD,
@@ -2304,8 +2313,8 @@ static const hid_pad_model_t hid_pad_models[] = {
         }
     },
     [HID_PAD_USB_JOYSTICK_2AXIS_8BUTTON] = {
-        .vid          = 0x0000,
-        .pid          = 0x000c,
+        .vid          = 0x1209,
+        .pid          = 0x86b3,
         .manufacturer = "86Box",
         .product      = "USB joystick (2-axis, 8-button)",
         .usage        = HID_USAGE_JOYSTICK,
@@ -2320,8 +2329,8 @@ static const hid_pad_model_t hid_pad_models[] = {
         }
     },
     [HID_PAD_USB_JOYSTICK_3AXIS_8BUTTON] = {
-        .vid          = 0x0000,
-        .pid          = 0x000d,
+        .vid          = 0x1209,
+        .pid          = 0x86b3,
         .manufacturer = "86Box",
         .product      = "USB joystick (3-axis, 8-button)",
         .usage        = HID_USAGE_JOYSTICK,
@@ -2337,8 +2346,8 @@ static const hid_pad_model_t hid_pad_models[] = {
         }
     },
     [HID_PAD_USB_JOYSTICK_4AXIS_8BUTTON] = {
-        .vid          = 0x0000,
-        .pid          = 0x000e,
+        .vid          = 0x1209,
+        .pid          = 0x86b3,
         .manufacturer = "86Box",
         .product      = "USB joystick (4-axis, 8-button)",
         .usage        = HID_USAGE_JOYSTICK,

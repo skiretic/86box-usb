@@ -1861,6 +1861,7 @@ enum {
     HID_FIELD_DIGITAL,        /* unsigned, three positions */
     HID_FIELD_DIGITAL_SIGNED, /* signed, three positions */
     HID_FIELD_HAT,            /* bits holds the directions, 4 or 8 */
+    HID_FIELD_HAT_FROM_1,     /* the same, counted from 1, 0 when released */
     HID_FIELD_BUTTONS,        /* bits holds the number of buttons */
     HID_FIELD_CONSTANT,       /* unused bits inside the report; usage holds their value */
     HID_FIELD_HALF_LOW,       /* the previous axis's travel below its center, 0 at rest */
@@ -2158,7 +2159,7 @@ static const hid_pad_model_t hid_pad_models[] = {
         .fields       = {
             { HID_FIELD_ANALOG, HID_USAGE_X, 8, 1 },
             { HID_FIELD_ANALOG, HID_USAGE_Y, 8, 1 },
-            { HID_FIELD_HAT, 0, 4, 0 },
+            { HID_FIELD_HAT_FROM_1, 0, 4, 0 },
             { HID_FIELD_BUTTONS, 0, 4, 0 }
         }
     },
@@ -2175,7 +2176,7 @@ static const hid_pad_model_t hid_pad_models[] = {
         .fields       = {
             { HID_FIELD_ANALOG, HID_USAGE_X, 8, 1 },
             { HID_FIELD_ANALOG, HID_USAGE_Y, 8, 1 },
-            { HID_FIELD_HAT, 0, 4, 0 },
+            { HID_FIELD_HAT_FROM_1, 0, 4, 0 },
             { HID_FIELD_BUTTONS, 0, 4, 0 }
         }
     },
@@ -2535,7 +2536,7 @@ typedef struct hid_pad_t {
 static int
 hid_pad_field_bits(const hid_pad_field_t *field)
 {
-    return (field->kind == HID_FIELD_HAT) ? 4 : field->bits;
+    return ((field->kind == HID_FIELD_HAT) || (field->kind == HID_FIELD_HAT_FROM_1)) ? 4 : field->bits;
 }
 
 /* An axis value spans the whole field unless the row says otherwise. */
@@ -2618,15 +2619,19 @@ hid_pad_desc_axis(uint8_t *d, const hid_pad_field_t *field, int physical)
 static int
 hid_pad_desc_hat(uint8_t *d, const hid_pad_field_t *field)
 {
+    /* A hat counted from 1 counts in eighths of a turn even when it has
+       only four directions, see hid_pad_hat_from_1(). */
     int len     = 0;
-    int degrees = 360 - (360 / field->bits);
+    int from_1  = (field->kind == HID_FIELD_HAT_FROM_1);
+    int steps   = from_1 ? 8 : field->bits;
+    int degrees = 360 - (360 / steps);
 
     d[len++] = 0x09; /* Usage (Hat Switch) */
     d[len++] = HID_USAGE_HAT;
-    d[len++] = 0x15; /* Logical Minimum (0) */
-    d[len++] = 0x00;
+    d[len++] = 0x15; /* Logical Minimum */
+    d[len++] = from_1;
     d[len++] = 0x25; /* Logical Maximum */
-    d[len++] = field->bits - 1;
+    d[len++] = from_1 ? steps : (steps - 1);
     d[len++] = 0x35; /* Physical Minimum (0) */
     d[len++] = 0x00;
     d[len++] = 0x46; /* Physical Maximum */
@@ -2717,6 +2722,7 @@ hid_pad_build_report_desc(const hid_pad_model_t *model, uint8_t *d)
 
         switch (field->kind) {
             case HID_FIELD_HAT:
+            case HID_FIELD_HAT_FROM_1:
                 len += hid_pad_desc_hat(&d[len], field);
                 break;
             case HID_FIELD_BUTTONS:
@@ -2957,6 +2963,22 @@ hid_pad_hat(int angle, int directions)
     return ((angle + (step / 2)) % 360) / step;
 }
 
+/* The ThrustMaster pads' hat, modeled from how ThrustMaster's USB driver
+   decodes it: a count of eighths of a turn from up, plus one, so 1, 3, 5
+   and 7 are up, right, down and left. The driver reads 0, and any other
+   value, as centered, so a four-way hat sends only those four codes. The
+   0 sent when the hat is released is below the descriptor's Logical
+   Minimum of 1, so a HID host reads it as the Null State (HID 1.11
+   s6.2.2.5, p. 31 / PDF 41). */
+static int
+hid_pad_hat_from_1(int angle, int directions)
+{
+    if (angle < 0)
+        return 0;
+
+    return 1 + (hid_pad_hat(angle, directions) * (8 / directions));
+}
+
 static void
 hid_pad_put_bits(uint8_t *rep, int *pos, int value, int bits)
 {
@@ -2988,6 +3010,9 @@ hid_pad_report(const hid_pad_t *dev, uint8_t *rep)
         switch (field->kind) {
             case HID_FIELD_HAT:
                 hid_pad_put_bits(rep, &pos, hid_pad_hat(state->pov[0], field->bits), 4);
+                break;
+            case HID_FIELD_HAT_FROM_1:
+                hid_pad_put_bits(rep, &pos, hid_pad_hat_from_1(state->pov[0], field->bits), 4);
                 break;
             case HID_FIELD_BUTTONS:
                 for (int j = 0; j < field->bits; j++)

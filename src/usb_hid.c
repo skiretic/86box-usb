@@ -1817,8 +1817,10 @@ const device_t tablet_usb_device = {
    Windows XP's gckernel.sys and DirectInput maps, and the Game Pad, which they
    leave out, follows its successor. The later Logitech models take their
    controls from those maps and Linux's adi driver, and their field widths are
-   estimates. The others are estimates from reviews, or from similar products
-   where nothing could be found.
+   estimates, except the WingMan Extreme Digital 3D: its report is laid out as
+   Logitech's own WingMan driver takes the real stick's report apart (see its
+   row). The others are estimates from reviews, or from similar products where
+   nothing could be found.
 
    The 86Box pads copy no product. Most are the usual low-speed class devices
    of their time, named for their axes and buttons. The 6-axis pad has the
@@ -2268,7 +2270,11 @@ static const hid_pad_model_t hid_pad_models[] = {
                each, the hat in the high nibble of byte 2, the twist in
                byte 3, seven buttons and an unused bit in byte 4, the
                throttle in byte 5. Any other order makes those drivers
-               read one control as another. */
+               read one control as another. The twist and throttle sit
+               outside the Pointer collection on purpose, as they follow
+               the hat in the report; a collection groups usages for the
+               host and does not move a field (HID 1.11 s6.2.2.6,
+               p. 33 / PDF 43). */
             { HID_FIELD_ANALOG, HID_USAGE_X, 10, 1 },
             { HID_FIELD_ANALOG, HID_USAGE_Y, 10, 1 },
             { HID_FIELD_HAT, 0, 8, 0 },

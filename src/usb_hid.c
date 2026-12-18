@@ -1904,8 +1904,9 @@ enum {
 /* The named models carry their real vendor and product IDs. The eight
    generic 86Box models share one product ID, 1209h:86B3h from pid.codes,
    and differ only in their report descriptors. A host reads the axes,
-   hat and buttons from the report descriptor each time the pad is plugged
-   in, so switching between generic models gives the guest the new layout.
+   hat and buttons from the report descriptor, which it asks for each time
+   the pad is plugged in (HID 1.11 s7.1, p. 48-49 / PDF 58-59), so
+   switching between generic models gives the guest the new layout.
    Windows does keep a game controller's display name and flags per vendor
    and product ID, with no revision in the key, so after a switch the
    Game Controllers list may still name the previous model; a different

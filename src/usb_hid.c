@@ -1867,6 +1867,7 @@ typedef struct hid_pad_field_t {
     uint8_t usage;
     uint8_t bits;
     uint8_t pointer; /* in the Physical collection */
+    uint8_t range;   /* axes: bits the value spans, when fewer than the field; else 0 */
 } hid_pad_field_t;
 
 /* A low-speed model's report, with its ID, must fit in 8 bytes: that is the
@@ -1881,6 +1882,7 @@ typedef struct hid_pad_model_t {
     uint8_t         low_speed;
     uint8_t         interval;
     uint8_t         report_id; /* 0 for none */
+    uint8_t         physical;  /* axes state Physical extents, see hid_pad_desc_axis() */
     uint8_t         num_fields;
     hid_pad_field_t fields[HID_PAD_MAX_FIELDS];
 } hid_pad_model_t;
@@ -2035,15 +2037,29 @@ static const hid_pad_model_t hid_pad_models[] = {
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 1,
+        /* Microsoft's SideWinder software scales this pad's tilt by the
+           X and Y Physical Maximum, from the first poll on, so the real
+           pad must state Physical extents; without them Windows 98 stops
+           with a divide error at boot. */
+        .physical     = 1,
         .num_fields   = 6,
         .fields       = {
-            /* Modeled unsigned, as for the Game Pad above. */
-            { HID_FIELD_ANALOG, HID_USAGE_X, 10, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_Y, 10, 1 },
+            /* Modeled unsigned, as for the Game Pad above, each value in
+               a field one bit wider than it needs. A field whose Logical
+               Minimum is 0 holds an unsigned value (HID 1.11 s5.8,
+               p. 19 / PDF 29), but the HID parser of Windows 98, which
+               the SideWinder software reads this pad through, takes
+               every value field as signed at its Report Size and drops a
+               value whose top bit is set: a 10-bit 0..1023 axis would read
+               0 from the center on. With the top bit always clear both
+               readings agree. No descriptor from a real unit is at hand,
+               so this layout is modeled, not copied. */
+            { HID_FIELD_ANALOG, HID_USAGE_X, 11, 1, 10 },
+            { HID_FIELD_ANALOG, HID_USAGE_Y, 11, 1, 10 },
             { HID_FIELD_HAT, 0, 8, 1 },
             { HID_FIELD_BUTTONS, 0, 4, 1 },
             { HID_FIELD_BUTTONS, 0, 6, 0 },
-            { HID_FIELD_ANALOG, HID_USAGE_SLIDER, 6, 0 }
+            { HID_FIELD_ANALOG, HID_USAGE_SLIDER, 7, 0, 6 }
         }
     },
     [HID_PAD_TM_RAGE3D] = {
@@ -2423,6 +2439,13 @@ hid_pad_field_bits(const hid_pad_field_t *field)
     return (field->kind == HID_FIELD_HAT) ? 4 : field->bits;
 }
 
+/* An axis value spans the whole field unless the row says otherwise. */
+static int
+hid_pad_value_bits(const hid_pad_field_t *field)
+{
+    return field->range ? field->range : field->bits;
+}
+
 static int
 hid_pad_report_bits(const hid_pad_model_t *model)
 {
@@ -2436,12 +2459,13 @@ hid_pad_report_bits(const hid_pad_model_t *model)
 
 /* Logical range, Report Size, Report Count 1, and an Input item. */
 static int
-hid_pad_desc_axis(uint8_t *d, const hid_pad_field_t *field)
+hid_pad_desc_axis(uint8_t *d, const hid_pad_field_t *field, int physical)
 {
     int len    = 0;
     int is_sgn = (field->kind == HID_FIELD_SIGNED) || (field->kind == HID_FIELD_DIGITAL_SIGNED);
-    int min    = is_sgn ? -(1 << (field->bits - 1)) : 0;
-    int max    = is_sgn ? ((1 << (field->bits - 1)) - 1) : ((1 << field->bits) - 1);
+    int vbits  = hid_pad_value_bits(field);
+    int min    = is_sgn ? -(1 << (vbits - 1)) : 0;
+    int max    = is_sgn ? ((1 << (vbits - 1)) - 1) : ((1 << vbits) - 1);
 
     d[len++] = 0x16; /* Logical Minimum */
     d[len++] = min & 0xff;
@@ -2461,12 +2485,33 @@ hid_pad_desc_axis(uint8_t *d, const hid_pad_field_t *field)
         d[len++] = max & 0xff;
         d[len++] = (max >> 8) & 0xff;
     }
+    /* Physical extents equal to the Logical ones mean the same to a host
+       as none at all (HID 1.11 s6.2.2.7, p. 38 / PDF 48), but some vendor
+       drivers read Physical Maximum straight from the parsed value caps
+       and divide by it: Windows 98 hands them 0 when the descriptor gives
+       no Physical extents. The models whose drivers do that state them.
+       hid_pad_build_descs() allows this only on unsigned axes of up to 15
+       bits, so the minimum is 0 and the maximum fits the 2-byte form. */
+    if (physical) {
+        d[len++] = 0x35; /* Physical Minimum (0) */
+        d[len++] = 0x00;
+        d[len++] = 0x46; /* Physical Maximum */
+        d[len++] = max & 0xff;
+        d[len++] = (max >> 8) & 0xff;
+    }
     d[len++] = 0x75; /* Report Size */
     d[len++] = field->bits;
     d[len++] = 0x95; /* Report Count (1) */
     d[len++] = 0x01;
     d[len++] = 0x81; /* Input (Data, Variable, Absolute) */
     d[len++] = 0x02;
+    /* Physical extents are global items and would carry on into the
+       fields after this one; Maximum 0 with Minimum 0 sends the parser
+       back to the Logical extents. */
+    if (physical) {
+        d[len++] = 0x45; /* Physical Maximum (0) */
+        d[len++] = 0x00;
+    }
 
     return len;
 }
@@ -2594,7 +2639,7 @@ hid_pad_build_report_desc(const hid_pad_model_t *model, uint8_t *d)
             default:
                 d[len++] = 0x09; /* Usage */
                 d[len++] = field->usage;
-                len += hid_pad_desc_axis(&d[len], field);
+                len += hid_pad_desc_axis(&d[len], field, model->physical);
                 break;
         }
     }
@@ -2653,6 +2698,18 @@ hid_pad_build_descs(hid_pad_t *dev)
         fatal("USB pad %s: %d-byte report is over %d bytes\n", model->product, dev->report_len, HID_PAD_REPORT_MAX);
     if (model->low_speed && (dev->report_len > 8))
         fatal("USB pad %s: %d-byte report does not fit a low-speed packet\n", model->product, dev->report_len);
+    for (int i = 0; i < model->num_fields; i++) {
+        const hid_pad_field_t *field = &model->fields[i];
+
+        if (field->range > field->bits)
+            fatal("USB pad %s: an axis value is wider than its field\n", model->product);
+        if (!model->physical)
+            continue;
+        if (((field->kind == HID_FIELD_ANALOG) || (field->kind == HID_FIELD_DIGITAL)) && (hid_pad_value_bits(field) > 15))
+            fatal("USB pad %s: Physical extents need an axis of 15 bits or fewer\n", model->product);
+        if ((field->kind == HID_FIELD_SIGNED) || (field->kind == HID_FIELD_DIGITAL_SIGNED))
+            fatal("USB pad %s: Physical extents need unsigned axes\n", model->product);
+    }
     dev->report_desc_len = hid_pad_build_report_desc(model, dev->report_desc);
 
     memcpy(dev->dev_desc, dev_template, sizeof(dev_template));
@@ -2742,7 +2799,8 @@ hid_pad_report(const hid_pad_t *dev, uint8_t *rep)
     for (int i = 0; i < model->num_fields; i++) {
         const hid_pad_field_t *field = &model->fields[i];
         int                    bits  = field->bits;
-        int                    half  = 1 << (bits - 1);
+        int                    vbits = hid_pad_value_bits(field);
+        int                    half  = 1 << (vbits - 1);
 
         switch (field->kind) {
             case HID_FIELD_HAT:
@@ -2756,7 +2814,7 @@ hid_pad_report(const hid_pad_t *dev, uint8_t *rep)
                 hid_pad_put_bits(rep, &pos, 0, bits);
                 break;
             case HID_FIELD_SIGNED:
-                hid_pad_put_bits(rep, &pos, hid_pad_axis_signed(state->axis[axis++], bits), bits);
+                hid_pad_put_bits(rep, &pos, hid_pad_axis_signed(state->axis[axis++], vbits), bits);
                 break;
             case HID_FIELD_DIGITAL:
                 hid_pad_put_bits(rep, &pos, hid_pad_axis_digital(state->axis[axis++], 0, half, (half * 2) - 1), bits);
@@ -2765,7 +2823,7 @@ hid_pad_report(const hid_pad_t *dev, uint8_t *rep)
                 hid_pad_put_bits(rep, &pos, hid_pad_axis_digital(state->axis[axis++], -half, 0, half - 1), bits);
                 break;
             default:
-                hid_pad_put_bits(rep, &pos, hid_pad_axis_unsigned(state->axis[axis++], bits), bits);
+                hid_pad_put_bits(rep, &pos, hid_pad_axis_unsigned(state->axis[axis++], vbits), bits);
                 break;
         }
     }

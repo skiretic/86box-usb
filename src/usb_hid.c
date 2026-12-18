@@ -1819,9 +1819,10 @@ const device_t tablet_usb_device = {
    controls from those maps and Linux's adi driver, and their field widths are
    estimates, except the WingMan Extreme Digital 3D, Formula (Yellow),
    Gamepad Extreme and Gamepad: their reports are laid out as Logitech's own
-   WingMan drivers take the real units' reports apart (see their rows). The
-   others are estimates from reviews, or from similar products where nothing
-   could be found.
+   WingMan drivers take the real units' reports apart (see their rows). So
+   are the ThrustMaster Rage 3D and Top Gun reports, from ThrustMaster's own
+   USB driver for them. The others are estimates from reviews, or from
+   similar products where nothing could be found.
 
    The 86Box pads copy no product. Most are the usual low-speed class devices
    of their time, named for their axes and buttons. The 6-axis pad has the
@@ -2136,14 +2137,26 @@ static const hid_pad_model_t hid_pad_models[] = {
         .manufacturer = "ThrustMaster",
         .product      = "ThrustMaster Rage 3D USB Game Pad",
         .usage        = HID_USAGE_GAME_PAD,
+        .physical     = 1,
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 0,
         .num_fields   = 3,
         .fields       = {
-            { HID_FIELD_ANALOG, HID_USAGE_X, 8, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_Y, 8, 1 },
-            { HID_FIELD_BUTTONS, 0, 8, 0 }
+            /* ThrustMaster's USB driver for its pads does not parse the
+               report descriptor. It reads a fixed number of bytes from
+               the interrupt pipe for each product ID, 4 for this pad,
+               and refuses a shorter packet, then takes the bytes apart
+               at fixed places: X and Y as signed bytes centered on 0,
+               and eleven buttons from bit 0 of byte 2. So the report is
+               laid out that way, padded to 4 bytes, and the descriptor
+               says the same to a host that does read it, with the
+               Physical extents hid_pad_desc_axis() explains. Modeled from
+               that driver, as no descriptor from a real unit is at
+               hand. */
+            { HID_FIELD_SIGNED, HID_USAGE_X, 8, 1 },
+            { HID_FIELD_SIGNED, HID_USAGE_Y, 8, 1 },
+            { HID_FIELD_BUTTONS, 0, 11, 0 }
         }
     },
     [HID_PAD_TM_TOP_GUN] = {
@@ -2152,15 +2165,23 @@ static const hid_pad_model_t hid_pad_models[] = {
         .manufacturer = "ThrustMaster",
         .product      = "ThrustMaster Top Gun USB Joystick",
         .usage        = HID_USAGE_JOYSTICK,
+        .physical     = 1,
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 0,
-        .num_fields   = 4,
+        .num_fields   = 5,
         .fields       = {
-            { HID_FIELD_ANALOG, HID_USAGE_X, 8, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_Y, 8, 1 },
+            /* The ThrustMaster driver reads 4 bytes from this stick: X
+               and Y as signed bytes centered on 0, the hat in the low
+               nibble of byte 2 and four buttons in its high nibble. It
+               does not look at byte 3, which is sent as 0. Modeled from
+               that driver, as no descriptor from a real unit is at
+               hand. */
+            { HID_FIELD_SIGNED, HID_USAGE_X, 8, 1 },
+            { HID_FIELD_SIGNED, HID_USAGE_Y, 8, 1 },
             { HID_FIELD_HAT_FROM_1, 0, 4, 0 },
-            { HID_FIELD_BUTTONS, 0, 4, 0 }
+            { HID_FIELD_BUTTONS, 0, 4, 0 },
+            { HID_FIELD_CONSTANT, 0, 8, 0 }
         }
     },
     [HID_PAD_TM_TOP_GUN_REV2] = {
@@ -2169,15 +2190,22 @@ static const hid_pad_model_t hid_pad_models[] = {
         .manufacturer = "ThrustMaster",
         .product      = "ThrustMaster Top Gun USB Joystick (rev2)",
         .usage        = HID_USAGE_JOYSTICK,
+        .physical     = 1,
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 0,
-        .num_fields   = 4,
+        .num_fields   = 7,
         .fields       = {
-            { HID_FIELD_ANALOG, HID_USAGE_X, 8, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_Y, 8, 1 },
+            /* The same bytes as the first Top Gun, but the ThrustMaster
+               driver reads 8 bytes from this revision. It does not look
+               past byte 2, so bytes 3-7 are sent as 0. */
+            { HID_FIELD_SIGNED, HID_USAGE_X, 8, 1 },
+            { HID_FIELD_SIGNED, HID_USAGE_Y, 8, 1 },
             { HID_FIELD_HAT_FROM_1, 0, 4, 0 },
-            { HID_FIELD_BUTTONS, 0, 4, 0 }
+            { HID_FIELD_BUTTONS, 0, 4, 0 },
+            { HID_FIELD_CONSTANT, 0, 16, 0 },
+            { HID_FIELD_CONSTANT, 0, 16, 0 },
+            { HID_FIELD_CONSTANT, 0, 8, 0 }
         }
     },
     [HID_PAD_NEC_PK_GP201] = {
@@ -2585,19 +2613,34 @@ hid_pad_desc_axis(uint8_t *d, const hid_pad_field_t *field, int physical)
         d[len++] = max & 0xff;
         d[len++] = (max >> 8) & 0xff;
     }
-    /* Physical extents equal to the Logical ones mean the same to a host
-       as none at all (HID 1.11 s6.2.2.7, p. 38 / PDF 48), but some vendor
-       drivers read Physical Maximum straight from the parsed value caps
-       and divide by it: Windows 98 hands them 0 when the descriptor gives
-       no Physical extents. The models whose drivers do that state them.
-       hid_pad_build_descs() allows this only on unsigned axes of up to 15
-       bits, so the minimum is 0 and the maximum fits the 2-byte form. */
+    /* Physical extents are a linear mapping of the Logical ones (HID 1.11
+       s6.2.2.7, p. 38 / PDF 48); with none, a host takes the Logical
+       extents. The models that set .physical state them for one of two
+       reasons:
+       - Some vendor drivers read Physical Maximum straight from the parsed
+         value caps and divide by it, and Windows 98 hands them 0 when the
+         descriptor gives no Physical extents.
+       - Windows 98's own HID joystick driver reads each axis scaled to its
+         Physical extents when it has them, and gives the joystick layer
+         the Physical range, else the Logical one. A signed axis with no
+         Physical extents thus arrives as -128..127 (8 bits), and the
+         joystick layer's calibration loses the negative half. Physical
+         extents 0..255 over Logical -128..127 are the same travel counted
+         from 0, so the scaled value runs 0..255 with the center in the
+         middle, as from an unsigned axis. The bytes on the wire stay
+         signed, for vendor drivers that read them raw.
+       So the Physical Minimum is 0 and the Physical Maximum is the width of
+       the Logical range, which for an unsigned axis is its Logical Maximum.
+       hid_pad_build_descs() allows this only on axes of up to 15 bits, so
+       the maximum fits the 2-byte form. */
     if (physical) {
+        int pmax = max - min;
+
         d[len++] = 0x35; /* Physical Minimum (0) */
         d[len++] = 0x00;
         d[len++] = 0x46; /* Physical Maximum */
-        d[len++] = max & 0xff;
-        d[len++] = (max >> 8) & 0xff;
+        d[len++] = pmax & 0xff;
+        d[len++] = (pmax >> 8) & 0xff;
     }
     d[len++] = 0x75; /* Report Size */
     d[len++] = field->bits;
@@ -2872,10 +2915,9 @@ hid_pad_build_descs(hid_pad_t *dev)
             fatal("USB pad %s: an axis value is wider than its field\n", model->product);
         if (!model->physical)
             continue;
-        if (((field->kind == HID_FIELD_ANALOG) || (field->kind == HID_FIELD_DIGITAL)) && (hid_pad_value_bits(field) > 15))
+        if (((field->kind == HID_FIELD_ANALOG) || (field->kind == HID_FIELD_DIGITAL) || (field->kind == HID_FIELD_SIGNED) || (field->kind == HID_FIELD_DIGITAL_SIGNED))
+            && (hid_pad_value_bits(field) > 15))
             fatal("USB pad %s: Physical extents need an axis of 15 bits or fewer\n", model->product);
-        if ((field->kind == HID_FIELD_SIGNED) || (field->kind == HID_FIELD_DIGITAL_SIGNED))
-            fatal("USB pad %s: Physical extents need unsigned axes\n", model->product);
     }
     if (model->report_desc) {
         /* The host lays the report out from the descriptor, so a written-out

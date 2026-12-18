@@ -1983,11 +1983,10 @@ static const hid_pad_model_t hid_pad_models[] = {
         .report_id    = 1,
         .num_fields   = 3,
         .fields       = {
-            /* No descriptor from a real unit is at hand, so these ranges
-               are modeled. The pad shipped for Windows 98, whose HID
-               joystick driver misreads an axis with a negative Logical
-               Minimum (see the 6-axis model), so the real axes must have
-               been unsigned. */
+            /* Modeled unsigned: no descriptor from a real unit is at
+               hand, and Windows 98's default calibration reads only 0 to
+               Logical Maximum (see the 6-axis model), so a signed range
+               would not have worked there. */
             { HID_FIELD_DIGITAL, HID_USAGE_X, 8, 1 },
             { HID_FIELD_DIGITAL, HID_USAGE_Y, 8, 1 },
             { HID_FIELD_BUTTONS, 0, 10, 0 }

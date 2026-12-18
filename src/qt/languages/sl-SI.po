@@ -6461,12 +6461,6 @@ msgstr ""
 msgid "Preallocated"
 msgstr ""
 
-msgid "Preallocate metadata"
-msgstr ""
-
-msgid "Version 2"
-msgstr ""
-
 msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
 msgstr ""
 
@@ -6474,12 +6468,6 @@ msgid "Reserve all of the disk space now without writing it. Where the file syst
 msgstr ""
 
 msgid "Write the whole image with zeros."
-msgstr ""
-
-msgid "Allocate every mapping table now, so that the image never has to add one later."
-msgstr ""
-
-msgid "Readable by QEMU versions older than 1.1; zeroed areas then take space."
 msgstr ""
 
 msgid "Parent image not found"

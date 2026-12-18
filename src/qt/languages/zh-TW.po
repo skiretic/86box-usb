@@ -6547,12 +6547,6 @@ msgstr "稀疏"
 msgid "Preallocated"
 msgstr "預先配置"
 
-msgid "Preallocate metadata"
-msgstr "預先配置中繼資料"
-
-msgid "Version 2"
-msgstr "版本 2"
-
 msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
 msgstr "立即建立映像；僅在資料寫入後佔用磁碟空間。檔案系統需支援稀疏檔案。"
 
@@ -6561,12 +6555,6 @@ msgstr "保留全部磁碟空間但不寫入資料。若檔案系統不支援，
 
 msgid "Write the whole image with zeros."
 msgstr "將映像全部以數值零充填。"
-
-msgid "Allocate every mapping table now, so that the image never has to add one later."
-msgstr "現在配置所有映射表，故未來不需再增加。"
-
-msgid "Readable by QEMU versions older than 1.1; zeroed areas then take space."
-msgstr "QEMU 版本早於 1.1 版可讀取；但清零的區域將佔用空閶。"
 
 msgid "Parent image not found"
 msgstr "找不到父映像"

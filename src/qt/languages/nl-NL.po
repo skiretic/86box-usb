@@ -6685,12 +6685,6 @@ msgstr "Sparse"
 msgid "Preallocated"
 msgstr "Vooraf toegewezen"
 
-msgid "Preallocate metadata"
-msgstr "Metagegevens vooraf toewijzen"
-
-msgid "Version 2"
-msgstr "Versie 2"
-
 msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
 msgstr ""
 "Maak de schijfkopie direct aan; deze neemt pas schijfruimte in beslag "
@@ -6704,16 +6698,6 @@ msgstr ""
 
 msgid "Write the whole image with zeros."
 msgstr "Vul de volledige schijfkopie met nullen."
-
-msgid "Allocate every mapping table now, so that the image never has to add one later."
-msgstr ""
-"Wijs nu alle toewijzingstabellen toe, zodat de schijfkopie later geen nieuwe "
-"hoeft toe te voegen."
-
-msgid "Readable by QEMU versions older than 1.1; zeroed areas then take space."
-msgstr ""
-"Leesbaar voor QEMU-versies ouder dan 1.1; gebieden die met nullen zijn "
-"gevuld, nemen dan schijfruimte in beslag."
 
 msgid "Parent image not found"
 msgstr "Bovenliggende schijfkopie niet gevonden"

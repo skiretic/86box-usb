@@ -1427,6 +1427,10 @@ extern int             machine_at_m558_init(const machine_t *);
 
 /* m_at_sockets7.c */
 /* ALi ALADDiN V */
+#ifdef EMU_DEVICE_H
+extern const device_t  acerv70ma_device;
+#endif
+extern int             machine_at_acerv70ma_init(const machine_t *);
 extern int             machine_at_p5a_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  cobalt3k_carmel_device;
@@ -1553,6 +1557,10 @@ extern int             machine_at_ma30d_init(const machine_t *);
 
 /* i440EX */
 #ifdef EMU_DEVICE_H
+extern const device_t  acerv65ma_device;
+#endif
+extern int             machine_at_acerv65ma_init(const machine_t *);
+#ifdef EMU_DEVICE_H
 extern const device_t  in440ex_device;
 #endif
 extern int             machine_at_in440ex_init(const machine_t *);
@@ -1594,6 +1602,10 @@ extern int             machine_at_bx6_init(const machine_t *);
 extern const device_t  p2bls_device;
 #endif
 extern int             machine_at_p2bls_init(const machine_t *);
+#ifdef EMU_DEVICE_H
+extern const device_t  p2bae_device;
+#endif
+extern int             machine_at_p2bae_init(const machine_t *);
 #ifdef EMU_DEVICE_H
 extern const device_t  p3bf_device;
 #endif

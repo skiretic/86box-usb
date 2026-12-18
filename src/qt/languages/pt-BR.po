@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"PO-Revision-Date: 2026-12-16 21:21+0000\n"
+"PO-Revision-Date: 2026-12-17 22:27+0000\n"
 "Last-Translator: Nelson Kerber Hennemann Filho <nelsonhf@outlook.com>\n"
 "Language-Team: Portuguese (Brazil) <https://weblate.86box.net/projects/86box/"
 "86box/pt_BR/>\n"
@@ -2651,10 +2651,10 @@ msgid "Host CD/DVD Drive (%1)"
 msgstr "Unidade de CD/DVD do hospedeiro (%1)"
 
 msgid "The drive is in use by another application. Close it and select the drive again."
-msgstr ""
+msgstr "O drive está em uso por outro aplicativo. Feche-o e selecione o drive novamente."
 
 msgid "The drive cannot be opened. See the log for more information."
-msgstr ""
+msgstr "O drive não pôde ser aberto. Veja o log para maiores informações."
 
 msgid "Unknown Bus"
 msgstr "Barramento desconhecido"
@@ -6457,7 +6457,7 @@ msgid "Plug and Play (SW1)"
 msgstr "Plug and Play (SW1)"
 
 msgid "Machine group (SW2/SW3/SW11)"
-msgstr ""
+msgstr "Grupo da máquina (SW2/SW3/SW11)"
 
 msgid "Group 1 (built-in FM and WSS)"
 msgstr "Grupo 1 (FM integrado e WSS)"
@@ -6508,25 +6508,19 @@ msgid "Sound BIOS at CC000H (SW4 off)"
 msgstr "BIOS de som em CC000H (SW4 desligado)"
 
 msgid "PnP assigned"
-msgstr ""
+msgstr "Definido pelo PnP"
 
 msgid "Not applicable (PnP off)"
-msgstr ""
+msgstr "Não aplicável (PnP desligado)"
 
 msgid "Not applicable (machine group)"
-msgstr ""
+msgstr "Não aplicável (Grupo da máquina)"
 
 msgid "Sparse"
 msgstr "Esparsa"
 
 msgid "Preallocated"
 msgstr "Pré-alocada"
-
-msgid "Preallocate metadata"
-msgstr "Pré-alocar metadados"
-
-msgid "Version 2"
-msgstr "Versão 2"
 
 msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
 msgstr "Cria a imagem instantaneamente; ela ocupa espaço em disco apenas quando dados são escritos. Necessita de um sistema de arquivos que suporte arquivos esparsos."
@@ -6536,12 +6530,6 @@ msgstr "Reserva todo o espaço em disco agora sem escrever nele. Onde o sistema 
 
 msgid "Write the whole image with zeros."
 msgstr "Escreve a imagem inteira com zeros."
-
-msgid "Allocate every mapping table now, so that the image never has to add one later."
-msgstr "Alocar agora cada tabela de mapeamento, assim a imagem nunca tem que adicionar outra depois."
-
-msgid "Readable by QEMU versions older than 1.1; zeroed areas then take space."
-msgstr "Permite leitura por versões do QEMU anteriores a 1.1; nesse caso áreas zeradas ocupam espaço."
 
 msgid "Parent image not found"
 msgstr "Imagem pai não encontrada"

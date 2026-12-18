@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"PO-Revision-Date: 2026-12-17 08:59+0000\n"
+"PO-Revision-Date: 2026-12-18 11:56+0000\n"
 "Last-Translator: BlueRain-debug <bluerain.debug@gmail.com>\n"
 "Language-Team: Chinese (Simplified Han script) <https://weblate.86box.net/"
 "projects/86box/86box/zh_Hans/>\n"
@@ -2682,10 +2682,10 @@ msgid "Host CD/DVD Drive (%1)"
 msgstr "主机 CD/DVD 驱动器 (%1)"
 
 msgid "The drive is in use by another application. Close it and select the drive again."
-msgstr ""
+msgstr "驱动器正在被其他程序占用，请关闭并重试。"
 
 msgid "The drive cannot be opened. See the log for more information."
-msgstr ""
+msgstr "驱动器无法打开，请查看日志文件以获取更多信息。"
 
 msgid "Unknown Bus"
 msgstr "未知总线"
@@ -6556,12 +6556,6 @@ msgstr "稀疏文件"
 msgid "Preallocated"
 msgstr "预分配"
 
-msgid "Preallocate metadata"
-msgstr "预分配元数据"
-
-msgid "Version 2"
-msgstr "版本 2"
-
 msgid "Create the image instantly; it takes disk space only as data is written. Needs a file system that supports sparse files."
 msgstr "立即创建镜像，但仅在写入数据时占用磁盘空间。文件系统必须支持稀疏文件。"
 
@@ -6572,14 +6566,6 @@ msgstr ""
 
 msgid "Write the whole image with zeros."
 msgstr "向整个镜像写入零。"
-
-msgid "Allocate every mapping table now, so that the image never has to add one later."
-msgstr "预先分配所有映射表，以后无需再添加。"
-
-msgid "Readable by QEMU versions older than 1.1; zeroed areas then take space."
-msgstr ""
-"QEMU 1.1 之前的版本也能读取此镜像。使用此格式时，已清零的区域仍会占用磁盘空间"
-"。"
 
 msgid "Parent image not found"
 msgstr "找不到父镜像"

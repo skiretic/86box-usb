@@ -520,7 +520,10 @@ joystick_process(uint8_t gp)
         return;
 
     for (int js = 0; js < joystick_get_max_joysticks(joystick_type[gp]); js++) {
-        if (joystick_state[gp][js].plat_joystick_nr) {
+        /* A host joystick named in the configuration but not connected has
+           no slot filled in, so it reads as no joystick at all: its slot
+           would give POV 0, which is the hat held up. */
+        if (joystick_state[gp][js].plat_joystick_nr && (joystick_state[gp][js].plat_joystick_nr <= joysticks_present)) {
             int joystick_nr = joystick_state[gp][js].plat_joystick_nr - 1;
 
             for (int axis_nr = 0; axis_nr < joystick_get_axis_count(joystick_type[gp]); axis_nr++)

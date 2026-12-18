@@ -23,7 +23,7 @@
 
 /* USB pads never answer on a game port. */
 void *
-joystick_usb_init(void)
+joystick_usb_init(UNUSED(uint8_t gp))
 {
     return NULL;
 }

@@ -178,7 +178,7 @@ extern const char *joystick_get_pov_name(int js, int id);
 extern const device_t *joystick_get_usb_device(int js);
 
 /* The game port side of a USB pad, which is nothing. */
-extern void   *joystick_usb_init(void);
+extern void   *joystick_usb_init(uint8_t gp);
 extern void    joystick_usb_close(void *priv);
 extern uint8_t joystick_usb_read(void *priv);
 extern void    joystick_usb_write(void *priv);

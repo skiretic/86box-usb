@@ -1998,14 +1998,26 @@ static const hid_pad_model_t hid_pad_models[] = {
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 1,
+        /* Microsoft's SideWinder software sets up each axis's range from
+           its Physical extents, and divides by Physical Maximum, so the
+           SideWinder rows state them (see hid_pad_desc_axis()). */
+        .physical     = 1,
         .num_fields   = 3,
         .fields       = {
             /* Modeled unsigned: no descriptor from a real unit is at
                hand, and Windows 98's default calibration reads only 0 to
                Logical Maximum (see the 6-axis model), so a signed range
-               would not have worked there. */
-            { HID_FIELD_DIGITAL, HID_USAGE_X, 8, 1 },
-            { HID_FIELD_DIGITAL, HID_USAGE_Y, 8, 1 },
+               would not have worked there. Each value sits in a field
+               one bit wider than it needs. A field whose Logical Minimum
+               is 0 holds an unsigned value (HID 1.11 s5.8, p. 19 /
+               PDF 29), but the HID parser of Windows 98, which the
+               SideWinder software reads the pads through, takes every
+               value field as signed at its Report Size and drops a value
+               whose top bit is set: an 8-bit 0..255 axis would read 0
+               from the center on. With the top bit always clear both
+               readings agree. */
+            { HID_FIELD_DIGITAL, HID_USAGE_X, 9, 1, 8 },
+            { HID_FIELD_DIGITAL, HID_USAGE_Y, 9, 1, 8 },
             { HID_FIELD_BUTTONS, 0, 10, 0 }
         }
     },
@@ -2018,16 +2030,19 @@ static const hid_pad_model_t hid_pad_models[] = {
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 1,
+        .physical     = 1,
         .num_fields   = 7,
         .fields       = {
-            /* Modeled unsigned, as for the Game Pad above. */
-            { HID_FIELD_ANALOG, HID_USAGE_X, 10, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_Y, 10, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_RZ, 6, 1 },
+            /* Modeled unsigned with a clear top bit, as for the Game Pad
+               above; the report is then 8 bytes with its ID, the most a
+               low-speed packet holds. */
+            { HID_FIELD_ANALOG, HID_USAGE_X, 11, 1, 10 },
+            { HID_FIELD_ANALOG, HID_USAGE_Y, 11, 1, 10 },
+            { HID_FIELD_ANALOG, HID_USAGE_RZ, 7, 1, 6 },
             { HID_FIELD_HAT, 0, 8, 1 },
             { HID_FIELD_BUTTONS, 0, 4, 1 },
             { HID_FIELD_BUTTONS, 0, 5, 0 },
-            { HID_FIELD_ANALOG, HID_USAGE_SLIDER, 7, 0 }
+            { HID_FIELD_ANALOG, HID_USAGE_SLIDER, 8, 0, 7 }
         }
     },
     [HID_PAD_SIDEWINDER_FREESTYLE_PRO] = {
@@ -2039,23 +2054,14 @@ static const hid_pad_model_t hid_pad_models[] = {
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 1,
-        /* Microsoft's SideWinder software scales this pad's tilt by the
-           X and Y Physical Maximum, from the first poll on, so the real
-           pad must state Physical extents; without them Windows 98 stops
-           with a divide error at boot. */
+        /* Here the SideWinder software scales the tilt by the X and Y
+           Physical Maximum from the first poll on; without Physical
+           extents Windows 98 stops with a divide error at boot. */
         .physical     = 1,
         .num_fields   = 6,
         .fields       = {
-            /* Modeled unsigned, as for the Game Pad above, each value in
-               a field one bit wider than it needs. A field whose Logical
-               Minimum is 0 holds an unsigned value (HID 1.11 s5.8,
-               p. 19 / PDF 29), but the HID parser of Windows 98, which
-               the SideWinder software reads this pad through, takes
-               every value field as signed at its Report Size and drops a
-               value whose top bit is set: a 10-bit 0..1023 axis would read
-               0 from the center on. With the top bit always clear both
-               readings agree. No descriptor from a real unit is at hand,
-               so this layout is modeled, not copied. */
+            /* Modeled unsigned with a clear top bit, as for the Game Pad
+               above. */
             { HID_FIELD_ANALOG, HID_USAGE_X, 11, 1, 10 },
             { HID_FIELD_ANALOG, HID_USAGE_Y, 11, 1, 10 },
             { HID_FIELD_HAT, 0, 8, 1 },

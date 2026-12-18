@@ -1817,9 +1817,9 @@ const device_t tablet_usb_device = {
    Windows XP's gckernel.sys and DirectInput maps, and the Game Pad, which they
    leave out, follows its successor. The later Logitech models take their
    controls from those maps and Linux's adi driver, and their field widths are
-   estimates, except the WingMan Extreme Digital 3D, Formula (Yellow) and
-   Gamepad Extreme: their reports are laid out as Logitech's own WingMan
-   drivers take the real units' reports apart (see their rows). The others are estimates from reviews, or from similar products where
+   estimates, except the WingMan Extreme Digital 3D, Formula (Yellow),
+   Gamepad Extreme and Gamepad: their reports are laid out as Logitech's own
+   WingMan drivers take the real units' reports apart (see their rows). The others are estimates from reviews, or from similar products where
    nothing could be found.
 
    The 86Box pads copy no product. Most are the usual low-speed class devices
@@ -1861,7 +1861,7 @@ enum {
     HID_FIELD_DIGITAL_SIGNED, /* signed, three positions */
     HID_FIELD_HAT,            /* bits holds the directions, 4 or 8 */
     HID_FIELD_BUTTONS,        /* bits holds the number of buttons */
-    HID_FIELD_CONSTANT,       /* unused bits inside the report, always 0 */
+    HID_FIELD_CONSTANT,       /* unused bits inside the report; usage holds their value */
     HID_FIELD_HALF_LOW,       /* the previous axis's travel below its center, 0 at rest */
     HID_FIELD_HALF_HIGH       /* the same above its center */
 };
@@ -2390,11 +2390,20 @@ static const hid_pad_model_t hid_pad_models[] = {
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 0,
-        .num_fields   = 3,
+        .num_fields   = 7,
         .fields       = {
-            { HID_FIELD_DIGITAL, HID_USAGE_X, 8, 1 },
-            { HID_FIELD_DIGITAL, HID_USAGE_Y, 8, 1 },
-            { HID_FIELD_BUTTONS, 0, 11, 0 }
+            /* Logitech's WingMan drivers read this pad's report at the
+               same fixed bit positions as the Gamepad Extreme's above.
+               This pad has no hat, its D-pad being the X and Y axes, so
+               the hat nibble holds 8, the value those drivers read as
+               centered, and the host skips it as a constant field. */
+            { HID_FIELD_CONSTANT, 8, 4, 0 },
+            { HID_FIELD_BUTTONS, 0, 4, 0 },
+            { HID_FIELD_DIGITAL, HID_USAGE_X, 10, 1 },
+            { HID_FIELD_DIGITAL, HID_USAGE_Y, 10, 1 },
+            { HID_FIELD_CONSTANT, 0, 4, 0 },
+            { HID_FIELD_BUTTONS, 0, 7, 0 },
+            { HID_FIELD_CONSTANT, 0, 1, 0 }
         }
     },
     [HID_PAD_USB_2AXIS_8BUTTON] = {
@@ -2912,7 +2921,7 @@ hid_pad_report(const hid_pad_t *dev, uint8_t *rep)
                     hid_pad_put_bits(rep, &pos, !!state->button[button++], 1);
                 break;
             case HID_FIELD_CONSTANT:
-                hid_pad_put_bits(rep, &pos, 0, bits);
+                hid_pad_put_bits(rep, &pos, field->usage, bits);
                 break;
             case HID_FIELD_HALF_LOW:
                 hid_pad_put_bits(rep, &pos, hid_pad_axis_half(-state->axis[axis - 1], vbits), bits);

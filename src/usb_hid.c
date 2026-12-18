@@ -1983,8 +1983,13 @@ static const hid_pad_model_t hid_pad_models[] = {
         .report_id    = 1,
         .num_fields   = 3,
         .fields       = {
-            { HID_FIELD_DIGITAL_SIGNED, HID_USAGE_X, 8, 1 },
-            { HID_FIELD_DIGITAL_SIGNED, HID_USAGE_Y, 8, 1 },
+            /* No descriptor from a real unit is at hand, so these ranges
+               are modeled. The pad shipped for Windows 98, whose HID
+               joystick driver misreads an axis with a negative Logical
+               Minimum (see the 6-axis model), so the real axes must have
+               been unsigned. */
+            { HID_FIELD_DIGITAL, HID_USAGE_X, 8, 1 },
+            { HID_FIELD_DIGITAL, HID_USAGE_Y, 8, 1 },
             { HID_FIELD_BUTTONS, 0, 10, 0 }
         }
     },
@@ -1999,13 +2004,14 @@ static const hid_pad_model_t hid_pad_models[] = {
         .report_id    = 1,
         .num_fields   = 7,
         .fields       = {
-            { HID_FIELD_SIGNED, HID_USAGE_X, 10, 1 },
-            { HID_FIELD_SIGNED, HID_USAGE_Y, 10, 1 },
-            { HID_FIELD_SIGNED, HID_USAGE_RZ, 6, 1 },
+            /* Modeled unsigned, as for the Game Pad above. */
+            { HID_FIELD_ANALOG, HID_USAGE_X, 10, 1 },
+            { HID_FIELD_ANALOG, HID_USAGE_Y, 10, 1 },
+            { HID_FIELD_ANALOG, HID_USAGE_RZ, 6, 1 },
             { HID_FIELD_HAT, 0, 8, 1 },
             { HID_FIELD_BUTTONS, 0, 4, 1 },
             { HID_FIELD_BUTTONS, 0, 5, 0 },
-            { HID_FIELD_SIGNED, HID_USAGE_SLIDER, 7, 0 }
+            { HID_FIELD_ANALOG, HID_USAGE_SLIDER, 7, 0 }
         }
     },
     [HID_PAD_SIDEWINDER_FREESTYLE_PRO] = {
@@ -2019,12 +2025,13 @@ static const hid_pad_model_t hid_pad_models[] = {
         .report_id    = 1,
         .num_fields   = 6,
         .fields       = {
-            { HID_FIELD_SIGNED, HID_USAGE_X, 10, 1 },
-            { HID_FIELD_SIGNED, HID_USAGE_Y, 10, 1 },
+            /* Modeled unsigned, as for the Game Pad above. */
+            { HID_FIELD_ANALOG, HID_USAGE_X, 10, 1 },
+            { HID_FIELD_ANALOG, HID_USAGE_Y, 10, 1 },
             { HID_FIELD_HAT, 0, 8, 1 },
             { HID_FIELD_BUTTONS, 0, 4, 1 },
             { HID_FIELD_BUTTONS, 0, 6, 0 },
-            { HID_FIELD_SIGNED, HID_USAGE_SLIDER, 6, 0 }
+            { HID_FIELD_ANALOG, HID_USAGE_SLIDER, 6, 0 }
         }
     },
     [HID_PAD_TM_RAGE3D] = {

@@ -1817,9 +1817,9 @@ const device_t tablet_usb_device = {
    Windows XP's gckernel.sys and DirectInput maps, and the Game Pad, which they
    leave out, follows its successor. The later Logitech models take their
    controls from those maps and Linux's adi driver, and their field widths are
-   estimates, except the WingMan Extreme Digital 3D: its report is laid out as
-   Logitech's own WingMan driver takes the real stick's report apart (see its
-   row). The others are estimates from reviews, or from similar products where
+   estimates, except the WingMan Extreme Digital 3D and WingMan Formula
+   (Yellow): their reports are laid out as Logitech's own WingMan drivers
+   take the real units' reports apart (see their rows). The others are estimates from reviews, or from similar products where
    nothing could be found.
 
    The 86Box pads copy no product. Most are the usual low-speed class devices
@@ -1861,7 +1861,9 @@ enum {
     HID_FIELD_DIGITAL_SIGNED, /* signed, three positions */
     HID_FIELD_HAT,            /* bits holds the directions, 4 or 8 */
     HID_FIELD_BUTTONS,        /* bits holds the number of buttons */
-    HID_FIELD_CONSTANT        /* unused bits inside the report, always 0 */
+    HID_FIELD_CONSTANT,       /* unused bits inside the report, always 0 */
+    HID_FIELD_HALF_LOW,       /* the previous axis's travel below its center, 0 at rest */
+    HID_FIELD_HALF_HIGH       /* the same above its center */
 };
 
 typedef struct hid_pad_field_t {
@@ -1887,6 +1889,11 @@ typedef struct hid_pad_model_t {
     uint8_t         physical;  /* axes state Physical extents, see hid_pad_desc_axis() */
     uint8_t         num_fields;
     hid_pad_field_t fields[HID_PAD_MAX_FIELDS];
+    /* A report descriptor written out byte for byte, used instead of the one
+       built from the fields, for a model whose vendor driver patches the
+       descriptor at fixed offsets. It must describe the fields' report. */
+    const uint8_t  *report_desc;
+    uint8_t         report_desc_len;
 } hid_pad_model_t;
 
 enum {
@@ -1928,6 +1935,54 @@ enum {
    and product ID, with no revision in the key, so after a switch the
    Game Controllers list may still name the previous model; a different
    bcdDevice would not change that. */
+/* The WingMan Formula (Yellow) report descriptor. Logitech's lower filter
+   driver for this pad edits it on the way to the host: it sets the HID
+   descriptor's wDescriptorLength to 65, and when the report descriptor
+   comes back at 65 bytes or more it drops the last byte and writes Usage
+   Z, Input, Usage Rz, Input and End Collection over bytes 38h-40h, which
+   turns the two pedal bytes into axes. So the descriptor is 66 bytes, the
+   host gets the 65 it was told, and bytes 38h-40h hold, for a host
+   without that driver, the same two bytes as vendor-defined data, with
+   Report Size 8, Report Count 1 and Logical 0..255 still in effect from
+   the Y axis for the driver's items to use. The layout is modeled from
+   the driver's edits, not copied from a real unit. */
+static const uint8_t hid_pad_formula_yellow_desc[] = {
+    0x05, 0x01,       /* Usage Page (Generic Desktop) */
+    0x09, 0x04,       /* Usage (Joystick) */
+    0xa1, 0x01,       /* Collection (Application) */
+    0x09, 0x01,       /*   Usage (Pointer) */
+    0xa1, 0x00,       /*   Collection (Physical) */
+    0x09, 0x30,       /*     Usage (X) */
+    0x16, 0x00, 0x00, /*     Logical Minimum (0) */
+    0x26, 0xff, 0x03, /*     Logical Maximum (1023) */
+    0x75, 0x0a,       /*     Report Size (10) */
+    0x95, 0x01,       /*     Report Count (1) */
+    0x81, 0x02,       /*     Input (Data, Variable, Absolute) */
+    0xc0,             /*   End Collection */
+    0x05, 0x09,       /*   Usage Page (Button) */
+    0x19, 0x01,       /*   Usage Minimum (1) */
+    0x29, 0x06,       /*   Usage Maximum (6) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x25, 0x01,       /*   Logical Maximum (1) */
+    0x75, 0x01,       /*   Report Size (1) */
+    0x95, 0x06,       /*   Report Count (6) */
+    0x81, 0x02,       /*   Input (Data, Variable, Absolute) */
+    0x05, 0x01,       /*   Usage Page (Generic Desktop) */
+    0x09, 0x31,       /*   Usage (Y) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x26, 0xff, 0x00, /*   Logical Maximum (255) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x81, 0x02,       /*   Input (Data, Variable, Absolute) */
+    /* 38h: the bytes the driver rewrites */
+    0x06, 0x00, 0xff, /*   Usage Page (vendor-defined FF00h) */
+    0x09, 0x01,       /*   Usage (1) */
+    0x95, 0x02,       /*   Report Count (2) */
+    0x81, 0x02,       /*   Input (Data, Variable, Absolute) */
+    0xc0              /* End Collection */
+};
+_Static_assert(sizeof(hid_pad_formula_yellow_desc) == 0x42, "the WingMan driver patches this descriptor at fixed offsets");
+
 static const hid_pad_model_t hid_pad_models[] = {
     [HID_PAD_COBRA2] = {
         .vid          = 0x041e,
@@ -2252,12 +2307,22 @@ static const hid_pad_model_t hid_pad_models[] = {
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 0,
-        .num_fields   = 3,
+        .num_fields   = 5,
         .fields       = {
-            { HID_FIELD_ANALOG, HID_USAGE_X, 8, 1 },
+            /* The 5-byte report Logitech's WingMan driver takes apart at
+               fixed bit positions: the wheel in 10 bits, six buttons, the
+               two pedals combined on one axis, then each pedal on its own
+               (the gas below the combined axis's center, the brake
+               above it, 0 when released). Modeled from that driver, as no
+               descriptor from a real unit is at hand. */
+            { HID_FIELD_ANALOG, HID_USAGE_X, 10, 1 },
+            { HID_FIELD_BUTTONS, 0, 6, 0 },
             { HID_FIELD_ANALOG, HID_USAGE_Y, 8, 0 },
-            { HID_FIELD_BUTTONS, 0, 6, 0 }
-        }
+            { HID_FIELD_HALF_LOW, HID_USAGE_Z, 8, 0 },
+            { HID_FIELD_HALF_HIGH, HID_USAGE_RZ, 8, 0 }
+        },
+        .report_desc     = hid_pad_formula_yellow_desc,
+        .report_desc_len = sizeof(hid_pad_formula_yellow_desc)
     },
     [HID_PAD_LOGITECH_WINGMAN_EXTREME_DIGITAL_3D] = {
         .vid          = 0x046d,
@@ -2722,7 +2787,11 @@ hid_pad_build_descs(hid_pad_t *dev)
         if ((field->kind == HID_FIELD_SIGNED) || (field->kind == HID_FIELD_DIGITAL_SIGNED))
             fatal("USB pad %s: Physical extents need unsigned axes\n", model->product);
     }
-    dev->report_desc_len = hid_pad_build_report_desc(model, dev->report_desc);
+    if (model->report_desc) {
+        memcpy(dev->report_desc, model->report_desc, model->report_desc_len);
+        dev->report_desc_len = model->report_desc_len;
+    } else
+        dev->report_desc_len = hid_pad_build_report_desc(model, dev->report_desc);
 
     memcpy(dev->dev_desc, dev_template, sizeof(dev_template));
     /* 8 is the only size allowed at low speed (USB 1.1 s5.5.3, p. 37 / PDF 53). */
@@ -2759,6 +2828,17 @@ hid_pad_axis_signed(int value, int bits)
     int max = (1 << (bits - 1)) - 1;
 
     return (ret < (-max - 1)) ? (-max - 1) : ((ret > max) ? max : ret);
+}
+
+/* The travel of an axis to one side of its center, 0 at the center and the
+   field's maximum at that end. */
+static int
+hid_pad_axis_half(int value, int bits)
+{
+    int ret = value >> (15 - bits);
+    int max = (1 << bits) - 1;
+
+    return (ret < 0) ? 0 : ((ret > max) ? max : ret);
 }
 
 /* A digital axis has only its ends and a centre. */
@@ -2824,6 +2904,12 @@ hid_pad_report(const hid_pad_t *dev, uint8_t *rep)
                 break;
             case HID_FIELD_CONSTANT:
                 hid_pad_put_bits(rep, &pos, 0, bits);
+                break;
+            case HID_FIELD_HALF_LOW:
+                hid_pad_put_bits(rep, &pos, hid_pad_axis_half(-state->axis[axis - 1], vbits), bits);
+                break;
+            case HID_FIELD_HALF_HIGH:
+                hid_pad_put_bits(rep, &pos, hid_pad_axis_half(state->axis[axis - 1], vbits), bits);
                 break;
             case HID_FIELD_SIGNED:
                 hid_pad_put_bits(rep, &pos, hid_pad_axis_signed(state->axis[axis++], vbits), bits);

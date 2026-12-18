@@ -1955,10 +1955,16 @@ static const hid_pad_model_t hid_pad_models[] = {
         .report_id    = 0,
         .num_fields   = 8,
         .fields       = {
-            { HID_FIELD_SIGNED, HID_USAGE_X, 16, 1 },
-            { HID_FIELD_SIGNED, HID_USAGE_Y, 16, 1 },
-            { HID_FIELD_SIGNED, HID_USAGE_RX, 16, 1 },
-            { HID_FIELD_SIGNED, HID_USAGE_RY, 16, 1 },
+            /* Unsigned, 0..65535 with the stick centered at 32768.
+               Windows 98's HID joystick driver sets up its default
+               calibration from 0 to Logical Maximum, so a stick with a
+               negative Logical Minimum reads as fully left/up at rest and
+               never reaches the left/up half; Windows 2000 reads both
+               forms. */
+            { HID_FIELD_ANALOG, HID_USAGE_X, 16, 1 },
+            { HID_FIELD_ANALOG, HID_USAGE_Y, 16, 1 },
+            { HID_FIELD_ANALOG, HID_USAGE_RX, 16, 1 },
+            { HID_FIELD_ANALOG, HID_USAGE_RY, 16, 1 },
             { HID_FIELD_ANALOG, HID_USAGE_Z, 8, 0 },
             { HID_FIELD_ANALOG, HID_USAGE_RZ, 8, 0 },
             { HID_FIELD_HAT, 0, 8, 0 },
@@ -2412,9 +2418,21 @@ hid_pad_desc_axis(uint8_t *d, const hid_pad_field_t *field)
     d[len++] = 0x16; /* Logical Minimum */
     d[len++] = min & 0xff;
     d[len++] = (min >> 8) & 0xff;
-    d[len++] = 0x26; /* Logical Maximum */
-    d[len++] = max & 0xff;
-    d[len++] = (max >> 8) & 0xff;
+    /* The extents are themselves signed numbers (HID 1.11 s6.2.2.7,
+       p. 38 / PDF 48), so a maximum past 7FFFh, such as 65535 for an
+       unsigned 16-bit axis, would read as negative in two bytes and goes
+       in the 4-byte form. */
+    if (max > 0x7fff) {
+        d[len++] = 0x27; /* Logical Maximum, 4 bytes */
+        d[len++] = max & 0xff;
+        d[len++] = (max >> 8) & 0xff;
+        d[len++] = (max >> 16) & 0xff;
+        d[len++] = (max >> 24) & 0xff;
+    } else {
+        d[len++] = 0x26; /* Logical Maximum */
+        d[len++] = max & 0xff;
+        d[len++] = (max >> 8) & 0xff;
+    }
     d[len++] = 0x75; /* Report Size */
     d[len++] = field->bits;
     d[len++] = 0x95; /* Report Count (1) */

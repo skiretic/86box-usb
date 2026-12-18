@@ -1858,7 +1858,8 @@ enum {
     HID_FIELD_DIGITAL,        /* unsigned, three positions */
     HID_FIELD_DIGITAL_SIGNED, /* signed, three positions */
     HID_FIELD_HAT,            /* bits holds the directions, 4 or 8 */
-    HID_FIELD_BUTTONS         /* bits holds the number of buttons */
+    HID_FIELD_BUTTONS,        /* bits holds the number of buttons */
+    HID_FIELD_CONSTANT        /* unused bits inside the report, always 0 */
 };
 
 typedef struct hid_pad_field_t {
@@ -2243,14 +2244,22 @@ static const hid_pad_model_t hid_pad_models[] = {
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 0,
-        .num_fields   = 6,
+        .num_fields   = 7,
         .fields       = {
-            { HID_FIELD_ANALOG, HID_USAGE_X, 8, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_Y, 8, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_RZ, 8, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_SLIDER, 8, 1 },
+            /* The 6-byte report of the real stick, as Logitech's own
+               WingMan drivers take it apart at fixed bit positions
+               without reading the report descriptor: X and Y 10 bits
+               each, the hat in the high nibble of byte 2, the twist in
+               byte 3, seven buttons and an unused bit in byte 4, the
+               throttle in byte 5. Any other order makes those drivers
+               read one control as another. */
+            { HID_FIELD_ANALOG, HID_USAGE_X, 10, 1 },
+            { HID_FIELD_ANALOG, HID_USAGE_Y, 10, 1 },
             { HID_FIELD_HAT, 0, 8, 0 },
-            { HID_FIELD_BUTTONS, 0, 7, 0 }
+            { HID_FIELD_ANALOG, HID_USAGE_RZ, 8, 0 },
+            { HID_FIELD_BUTTONS, 0, 7, 0 },
+            { HID_FIELD_CONSTANT, 0, 1, 0 },
+            { HID_FIELD_ANALOG, HID_USAGE_SLIDER, 8, 0 }
         }
     },
     [HID_PAD_LOGITECH_WINGMAN_GAMEPAD_EXTREME] = {
@@ -2570,6 +2579,18 @@ hid_pad_build_report_desc(const hid_pad_model_t *model, uint8_t *d)
                 len += hid_pad_desc_buttons(&d[len], field, button);
                 button += field->bits;
                 break;
+            case HID_FIELD_CONSTANT:
+                /* An Input item with the Constant bit set declares bits
+                   the host skips (HID 1.11 s6.2.2.5, p. 30 / PDF 40), so
+                   a later field can sit at the byte the real device puts
+                   it in. */
+                d[len++] = 0x75; /* Report Size */
+                d[len++] = field->bits;
+                d[len++] = 0x95; /* Report Count (1) */
+                d[len++] = 0x01;
+                d[len++] = 0x81; /* Input (Constant) */
+                d[len++] = 0x01;
+                break;
             default:
                 d[len++] = 0x09; /* Usage */
                 d[len++] = field->usage;
@@ -2730,6 +2751,9 @@ hid_pad_report(const hid_pad_t *dev, uint8_t *rep)
             case HID_FIELD_BUTTONS:
                 for (int j = 0; j < field->bits; j++)
                     hid_pad_put_bits(rep, &pos, !!state->button[button++], 1);
+                break;
+            case HID_FIELD_CONSTANT:
+                hid_pad_put_bits(rep, &pos, 0, bits);
                 break;
             case HID_FIELD_SIGNED:
                 hid_pad_put_bits(rep, &pos, hid_pad_axis_signed(state->axis[axis++], bits), bits);

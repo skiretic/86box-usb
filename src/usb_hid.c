@@ -1820,10 +1820,10 @@ const device_t tablet_usb_device = {
    estimates, except the WingMan Extreme Digital 3D, Formula (Yellow),
    Gamepad Extreme and Gamepad: their reports are laid out as Logitech's own
    WingMan drivers take the real units' reports apart (see their rows). So
-   are the ThrustMaster Rage 3D and Top Gun reports and the NEC PK-GP201's,
-   from ThrustMaster's own USB driver, which also serves that NEC pad. The
-   others are estimates from reviews, or from similar products where nothing
-   could be found.
+   are the ThrustMaster Rage 3D and Top Gun reports and the NEC PK-GP201 and
+   PK-GP301 ones, from ThrustMaster's own USB driver, which also serves those
+   NEC units. The others are estimates from reviews, or from similar products
+   where nothing could be found.
 
    The 86Box pads copy no product. Most are the usual low-speed class devices
    of their time, named for their axes and buttons. The 6-axis pad has the
@@ -2244,14 +2244,20 @@ static const hid_pad_model_t hid_pad_models[] = {
         .manufacturer = "NEC",
         .product      = "NEC PK-GP301 Driving Wheel",
         .usage        = HID_USAGE_JOYSTICK,
+        .physical     = 1,
         .low_speed    = 1,
         .interval     = 10,
         .report_id    = 0,
-        .num_fields   = 4,
+        .num_fields   = 3,
         .fields       = {
-            { HID_FIELD_ANALOG, HID_USAGE_X, 8, 1 },
-            { HID_FIELD_ANALOG, HID_USAGE_Y, 8, 0 },
-            { HID_FIELD_ANALOG, HID_USAGE_Z, 8, 0 },
+            /* This wheel's driver is ThrustMaster's, which reads 3 bytes
+               from it: the wheel as X and the pedals as Y, both signed
+               bytes centered on 0, and four buttons from bit 0 of byte 2.
+               X and Y carry Physical extents for Windows 98's HID driver,
+               see hid_pad_desc_axis(). Modeled from that driver, as no
+               descriptor from a real unit is at hand. */
+            { HID_FIELD_SIGNED, HID_USAGE_X, 8, 1 },
+            { HID_FIELD_SIGNED, HID_USAGE_Y, 8, 0 },
             { HID_FIELD_BUTTONS, 0, 4, 0 }
         }
     },

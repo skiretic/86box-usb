@@ -1819,8 +1819,9 @@ const device_t tablet_usb_device = {
    controls from those maps and Linux's adi driver, and their field widths are
    estimates, except the WingMan Extreme Digital 3D, Formula (Yellow),
    Gamepad Extreme and Gamepad: their reports are laid out as Logitech's own
-   WingMan drivers take the real units' reports apart (see their rows). The others are estimates from reviews, or from similar products where
-   nothing could be found.
+   WingMan drivers take the real units' reports apart (see their rows). The
+   others are estimates from reviews, or from similar products where nothing
+   could be found.
 
    The 86Box pads copy no product. Most are the usual low-speed class devices
    of their time, named for their axes and buttons. The 6-axis pad has the
@@ -1925,16 +1926,6 @@ enum {
     HID_PAD_USB_JOYSTICK_4AXIS_8BUTTON,
 };
 
-/* The named models carry their real vendor and product IDs. The eight
-   generic 86Box models share one product ID, 1209h:86B3h from pid.codes,
-   and differ only in their report descriptors. A host reads the axes,
-   hat and buttons from the report descriptor, which it asks for each time
-   the pad is plugged in (HID 1.11 s7.1, p. 48-49 / PDF 58-59), so
-   switching between generic models gives the guest the new layout.
-   Windows does keep a game controller's display name and flags per vendor
-   and product ID, with no revision in the key, so after a switch the
-   Game Controllers list may still name the previous model; a different
-   bcdDevice would not change that. */
 /* The WingMan Formula (Yellow) report descriptor. Logitech's lower filter
    driver for this pad edits it on the way to the host: it sets the HID
    descriptor's wDescriptorLength to 65, and when the report descriptor
@@ -1983,6 +1974,16 @@ static const uint8_t hid_pad_formula_yellow_desc[] = {
 };
 _Static_assert(sizeof(hid_pad_formula_yellow_desc) == 0x42, "the WingMan driver patches this descriptor at fixed offsets");
 
+/* The named models carry their real vendor and product IDs. The eight
+   generic 86Box models share one product ID, 1209h:86B3h from pid.codes,
+   and differ only in their report descriptors. A host reads the axes,
+   hat and buttons from the report descriptor, which it asks for each time
+   the pad is plugged in (HID 1.11 s7.1, p. 48-49 / PDF 58-59), so
+   switching between generic models gives the guest the new layout.
+   Windows does keep a game controller's display name and flags per vendor
+   and product ID, with no revision in the key, so after a switch the
+   Game Controllers list may still name the previous model; a different
+   bcdDevice would not change that. */
 static const hid_pad_model_t hid_pad_models[] = {
     [HID_PAD_COBRA2] = {
         .vid          = 0x041e,
@@ -2065,12 +2066,15 @@ static const hid_pad_model_t hid_pad_models[] = {
                would not have worked there. Each value sits in a field
                one bit wider than it needs. A field whose Logical Minimum
                is 0 holds an unsigned value (HID 1.11 s5.8, p. 19 /
-               PDF 29), but the HID parser of Windows 98, which the
-               SideWinder software reads the pads through, takes every
-               value field as signed at its Report Size and drops a value
-               whose top bit is set: an 8-bit 0..255 axis would read 0
-               from the center on. With the top bit always clear both
-               readings agree. */
+               PDF 29), but the scaled-value read of the Windows 98 HID
+               parser, which the SideWinder software reads every axis
+               through, takes every value field as signed at its Report
+               Size and drops a value whose top bit is set: an 8-bit
+               0..255 axis would read 0 from the center on. Only that read
+               does this: the parser's plain value read returns the bits
+               unchanged, and an unsigned field read that way keeps its
+               full range. With the top bit always clear both readings
+               agree. */
             { HID_FIELD_DIGITAL, HID_USAGE_X, 9, 1, 8 },
             { HID_FIELD_DIGITAL, HID_USAGE_Y, 9, 1, 8 },
             { HID_FIELD_BUTTONS, 0, 10, 0 }
@@ -2756,6 +2760,48 @@ hid_pad_build_report_desc(const hid_pad_model_t *model, uint8_t *d)
     return len;
 }
 
+/* The number of Input bits a written-out report descriptor declares, or -1
+   if it is not made of whole short items. Each short item is a prefix byte
+   whose low two bits give 0, 1, 2 or 4 data bytes (HID 1.11 s6.2.2.2, p. 26
+   / PDF 36); an Input item adds Report Size times Report Count, the global
+   values in effect at that point (HID 1.11 s6.2.2.7, p. 35-36 / PDF 45-46).
+   Long items and Push/Pop are not handled: no fixed descriptor uses them. */
+static int
+hid_pad_desc_input_bits(const uint8_t *d, int len)
+{
+    int bits  = 0;
+    int size  = 0;
+    int count = 0;
+    int pos   = 0;
+
+    while (pos < len) {
+        int      prefix = d[pos++];
+        int      dlen   = ((prefix & 3) == 3) ? 4 : (prefix & 3);
+        uint32_t data   = 0;
+
+        if ((prefix == 0xfe) || ((pos + dlen) > len))
+            return -1;
+        for (int i = 0; i < dlen; i++)
+            data |= (uint32_t) d[pos++] << (i * 8);
+
+        switch (prefix & 0xfc) {
+            case 0x74: /* Report Size */
+                size = data;
+                break;
+            case 0x94: /* Report Count */
+                count = data;
+                break;
+            case 0x80: /* Input */
+                bits += size * count;
+                break;
+            default:
+                break;
+        }
+    }
+
+    return bits;
+}
+
 static void
 hid_pad_build_descs(hid_pad_t *dev)
 {
@@ -2793,9 +2839,29 @@ hid_pad_build_descs(hid_pad_t *dev)
         fatal("USB pad %s: %d-byte report is over %d bytes\n", model->product, dev->report_len, HID_PAD_REPORT_MAX);
     if (model->low_speed && (dev->report_len > 8))
         fatal("USB pad %s: %d-byte report does not fit a low-speed packet\n", model->product, dev->report_len);
-    for (int i = 0; i < model->num_fields; i++) {
+    for (int i = 0, axes = 0; i < model->num_fields; i++) {
         const hid_pad_field_t *field = &model->fields[i];
 
+        switch (field->kind) {
+            case HID_FIELD_ANALOG:
+            case HID_FIELD_SIGNED:
+            case HID_FIELD_DIGITAL:
+            case HID_FIELD_DIGITAL_SIGNED:
+                axes++;
+                break;
+            case HID_FIELD_HALF_LOW:
+            case HID_FIELD_HALF_HIGH:
+                /* It reads the axis before it, so there must be one. */
+                if (!axes)
+                    fatal("USB pad %s: a half-axis field comes before any axis\n", model->product);
+                break;
+            case HID_FIELD_CONSTANT:
+                if ((field->bits < 8) && (field->usage >= (1 << field->bits)))
+                    fatal("USB pad %s: a constant value is wider than its field\n", model->product);
+                break;
+            default:
+                break;
+        }
         if (field->range > field->bits)
             fatal("USB pad %s: an axis value is wider than its field\n", model->product);
         if (!model->physical)
@@ -2806,6 +2872,13 @@ hid_pad_build_descs(hid_pad_t *dev)
             fatal("USB pad %s: Physical extents need unsigned axes\n", model->product);
     }
     if (model->report_desc) {
+        /* The host lays the report out from the descriptor, so a written-out
+           one must declare exactly the bits the fields fill (any padding is
+           a Constant field), and must fit the buffer. */
+        if (model->report_desc_len > HID_PAD_DESC_MAX)
+            fatal("USB pad %s: %d-byte report descriptor is over %d bytes\n", model->product, model->report_desc_len, HID_PAD_DESC_MAX);
+        if (hid_pad_desc_input_bits(model->report_desc, model->report_desc_len) != hid_pad_report_bits(model))
+            fatal("USB pad %s: report descriptor does not match the fields\n", model->product);
         memcpy(dev->report_desc, model->report_desc, model->report_desc_len);
         dev->report_desc_len = model->report_desc_len;
     } else

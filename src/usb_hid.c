@@ -3258,8 +3258,9 @@ hid_pad_close(void *priv)
     free(dev);
 }
 
-/* Each pad has two devices, so that a second pad gets its own hot-plug slot.
-   Only one joystick type is in use at a time, so all models share the slots. */
+/* Each model has two devices, one for the first pad and one for the second,
+   so that a second pad gets its own hot-plug slot. Only one joystick type is
+   in use at a time, so all models share the two slots. */
 #define HID_PAD_DEVICES(var, model, pad_name)                  \
     const device_t var##_device = {                            \
         .name          = pad_name,                             \

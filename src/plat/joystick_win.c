@@ -548,17 +548,17 @@ joystick_xinput_scan(void)
             memset(joy, 0, sizeof(plat_joystick_state_t));
             raw_joystick_state[slot].xinput = user + 1;
 
-            sprintf(joy->name, "XInput controller %d", user + 1);
+            snprintf(joy->name, sizeof(joy->name), "XInput controller %d", user + 1);
             joy->nr_axes = JOYSTICK_XINPUT_AXES;
             for (int axis_nr = 0; axis_nr < JOYSTICK_XINPUT_AXES; axis_nr++) {
-                sprintf(joy->axis[axis_nr].name, "%s", xinput_axis_names[axis_nr]);
+                snprintf(joy->axis[axis_nr].name, sizeof(joy->axis[axis_nr].name), "%s", xinput_axis_names[axis_nr]);
                 joy->axis[axis_nr].id = axis_nr;
             }
             joy->nr_buttons = JOYSTICK_XINPUT_BUTTONS;
             for (int button_nr = 0; button_nr < JOYSTICK_XINPUT_BUTTONS; button_nr++)
-                sprintf(joy->button[button_nr].name, "%s", xinput_button_names[button_nr]);
+                snprintf(joy->button[button_nr].name, sizeof(joy->button[button_nr].name), "%s", xinput_button_names[button_nr]);
             joy->nr_povs = 1;
-            sprintf(joy->pov[0].name, "D-pad");
+            snprintf(joy->pov[0].name, sizeof(joy->pov[0].name), "D-pad");
             joystick_xinput_neutral(joy);
 
             /* The emulation thread reads the slot once it is counted. */
@@ -790,6 +790,10 @@ joystick_close(void)
 
     RegisterRawInputDevices(ridev, 2, sizeof(RAWINPUTDEVICE));
 
+    /* This runs from atexit(). On a normal exit that is the GUI thread, which
+       created the window. After a fatal error exit() can run on another
+       thread, where DestroyWindow() fails; the process is ending then, and
+       Windows destroys the window with it. */
     if (joystick_notify_window) {
         KillTimer(joystick_notify_window, 1);
         DestroyWindow(joystick_notify_window);

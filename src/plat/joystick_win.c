@@ -77,6 +77,7 @@ joystick_log(const char *fmt, ...)
 typedef struct {
     HANDLE               hdevice;
     PHIDP_PREPARSED_DATA data;
+    WCHAR               *path; /* device interface path, kept to know the pad again */
 
     USAGE usage_button[256];
 
@@ -101,6 +102,15 @@ joystick_state_t      joystick_state[GAMEPORT_MAX][MAX_JOYSTICKS];
 plat_joystick_state_t plat_joystick_state[MAX_PLAT_JOYSTICKS];
 
 raw_joystick_t raw_joystick_state[MAX_PLAT_JOYSTICKS];
+
+static HWND joystick_notify_window = NULL;
+
+/* Handles that sent input but could not be bound, so that such a device
+   is not queried again on every report. Cleared on any arrival or removal,
+   which is when a retry can succeed. */
+#define JOYSTICK_FAILED_MAX 8
+static HANDLE joystick_failed[JOYSTICK_FAILED_MAX];
+static int    joystick_failed_next = 0;
 
 /* We only use the first 32 buttons reported, from Usage ID 1-128 */
 void
@@ -216,8 +226,8 @@ joystick_add_pov(raw_joystick_t *rawjoy, plat_joystick_state_t *joy, PHIDP_VALUE
     joy->nr_povs++;
 }
 
-void
-joystick_get_capabilities(raw_joystick_t *rawjoy, plat_joystick_state_t *joy)
+static int
+joystick_get_capabilities(HANDLE hdevice, raw_joystick_t *rawjoy, plat_joystick_state_t *joy)
 {
     UINT              size     = 0;
     PHIDP_BUTTON_CAPS btn_caps = NULL;
@@ -225,10 +235,16 @@ joystick_get_capabilities(raw_joystick_t *rawjoy, plat_joystick_state_t *joy)
     HIDP_CAPS         caps;
 
     /* Get preparsed data (HID data format) */
-    GetRawInputDeviceInfoW(rawjoy->hdevice, RIDI_PREPARSEDDATA, NULL, &size);
+    /* A pad can be pulled out between its arrival and this query, so a
+       failure skips the device rather than stopping the emulator. */
+    if (GetRawInputDeviceInfoW(hdevice, RIDI_PREPARSEDDATA, NULL, &size) != 0)
+        return 0;
     rawjoy->data = malloc(size);
-    if (GetRawInputDeviceInfoW(rawjoy->hdevice, RIDI_PREPARSEDDATA, rawjoy->data, &size) <= 0)
-        fatal("joystick_get_capabilities: Failed to get preparsed data.\n");
+    if ((int) GetRawInputDeviceInfoW(hdevice, RIDI_PREPARSEDDATA, rawjoy->data, &size) <= 0) {
+        free(rawjoy->data);
+        rawjoy->data = NULL;
+        return 0;
+    }
 
     HidP_GetCaps(rawjoy->data, &caps);
 
@@ -273,27 +289,38 @@ joystick_get_capabilities(raw_joystick_t *rawjoy, plat_joystick_state_t *joy)
 end:
     free(btn_caps);
     free(val_caps);
+
+    return 1;
 }
 
-void
+static WCHAR *
+joystick_get_device_path(HANDLE hdevice)
+{
+    UINT   size = 0;
+    WCHAR *path;
+
+    if ((GetRawInputDeviceInfoW(hdevice, RIDI_DEVICENAME, NULL, &size) != 0) || (size == 0))
+        return NULL;
+    path = calloc(size + 1, sizeof(WCHAR));
+    if ((int) GetRawInputDeviceInfoW(hdevice, RIDI_DEVICENAME, path, &size) <= 0) {
+        free(path);
+        return NULL;
+    }
+
+    return path;
+}
+
+static void
 joystick_get_device_name(raw_joystick_t *rawjoy, plat_joystick_state_t *joy, PRID_DEVICE_INFO info)
 {
-    UINT   size                  = 0;
-    WCHAR *device_name           = NULL;
-    WCHAR  device_desc_wide[200] = { 0 };
+    WCHAR device_desc_wide[200] = { 0 };
 
-    GetRawInputDeviceInfoW(rawjoy->hdevice, RIDI_DEVICENAME, device_name, &size);
-    device_name = calloc(size, sizeof(WCHAR));
-    if (GetRawInputDeviceInfoW(rawjoy->hdevice, RIDI_DEVICENAME, device_name, &size) <= 0)
-        fatal("joystick_get_capabilities: Failed to get device name.\n");
-
-    HANDLE hDevObj = CreateFileW(device_name, GENERIC_READ | GENERIC_WRITE,
+    HANDLE hDevObj = CreateFileW(rawjoy->path, GENERIC_READ | GENERIC_WRITE,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    if (hDevObj) {
+    if (hDevObj != INVALID_HANDLE_VALUE) {
         HidD_GetProductString(hDevObj, device_desc_wide, sizeof(WCHAR) * 200);
         CloseHandle(hDevObj);
     }
-    free(device_name);
 
     int result = WideCharToMultiByte(CP_ACP, 0, device_desc_wide, 200, joy->name, 260, NULL, NULL);
     if (result == 0 || strlen(joy->name) == 0)
@@ -304,10 +331,165 @@ joystick_get_device_name(raw_joystick_t *rawjoy, plat_joystick_state_t *joy, PRI
                 info->hid.dwProductId);
 }
 
+/* Bind a Raw Input device to a joystick slot, if it is a joystick or a
+   gamepad. Returns the slot, or -1 when the device is not one or has no slot.
+
+   The configuration names a host joystick by its slot number, so a device
+   keeps the slot it had: a pad that comes back (Windows gives it a new
+   handle) is found again by its device interface path, and only a pad never
+   seen before takes the next free slot. Two devices that are both connected
+   never share a path, so a known path with a new handle means the old
+   handle is gone. */
+static int
+joystick_add_device(HANDLE hdevice)
+{
+    RID_DEVICE_INFO info = { 0 };
+    UINT            size = sizeof(info);
+    WCHAR          *path;
+    int             slot = -1;
+
+    info.cbSize = sizeof(info);
+    if ((int) GetRawInputDeviceInfoW(hdevice, RIDI_DEVICEINFO, &info, &size) <= 0)
+        return -1;
+    if (info.dwType != RIM_TYPEHID)
+        return -1;
+    /* If this is not a joystick/gamepad, skip */
+    if (info.hid.usUsagePage != HID_USAGE_PAGE_GENERIC)
+        return -1;
+    if ((info.hid.usUsage != HID_USAGE_GENERIC_JOYSTICK) && (info.hid.usUsage != HID_USAGE_GENERIC_GAMEPAD))
+        return -1;
+
+    path = joystick_get_device_path(hdevice);
+    if (path == NULL)
+        return -1;
+
+    for (int i = 0; i < joysticks_present; i++) {
+        if ((raw_joystick_state[i].path != NULL) && !wcscmp(raw_joystick_state[i].path, path)) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == -1) {
+        if (joysticks_present >= MAX_PLAT_JOYSTICKS) {
+            free(path);
+            return -1;
+        }
+        slot = joysticks_present;
+    }
+
+    /* The emulation thread reads the slots while this runs on the UI
+       thread, so the device is described in a copy first. A query that
+       fails leaves the slot as it was, name included. */
+    static raw_joystick_t        new_raw;
+    static plat_joystick_state_t new_joy;
+
+    memset(&new_raw, 0, sizeof(raw_joystick_t));
+    memset(&new_joy, 0, sizeof(plat_joystick_state_t));
+    new_raw.path = path;
+
+    /* The POV values are only written when the device sends its first
+       input report, and 0 means "up" (hundredths of a degree). Start them
+       at -1, the released value win_joystick_handle() stores when the hat
+       is not pressed (low word 0xFFFF, the centered position in the
+       DirectInput DIJOYSTATE structure reference), so an untouched hat
+       does not read as held up until then. */
+    for (int pov_nr = 0; pov_nr < MAX_JOY_POVS; pov_nr++)
+        new_joy.p[pov_nr] = -1;
+
+    if (!joystick_get_capabilities(hdevice, &new_raw, &new_joy)) {
+        free(path);
+        return -1;
+    }
+    joystick_get_device_name(&new_raw, &new_joy, &info);
+
+    /* Copy it in while the slot reads as no joystick (joystick_process()
+       skips a slot with no device), and set the device handle last. */
+    raw_joystick_t *rawjoy = &raw_joystick_state[slot];
+
+    rawjoy->hdevice = NULL;
+    MemoryBarrier();
+    free(rawjoy->data);
+    free(rawjoy->path);
+    *rawjoy                    = new_raw;
+    plat_joystick_state[slot] = new_joy;
+    MemoryBarrier();
+    rawjoy->hdevice = hdevice;
+
+    joystick_log("joystick_add_device: slot %d, %s - %d buttons, %d axes, %d POVs\n",
+                 slot, new_joy.name, new_joy.nr_buttons, new_joy.nr_axes, new_joy.nr_povs);
+
+    if (slot == joysticks_present)
+        joysticks_present++;
+
+    return slot;
+}
+
+/* Device arrival and removal, from WM_INPUT_DEVICE_CHANGE (the
+   RegisterRawInputDevices RIDEV_DEVNOTIFY flag). A pad that goes away
+   leaves its slot empty, so it reads as no joystick rather than holding
+   whatever it last reported; the slot is kept for the pad to come back to. */
+static void
+joystick_device_change(WPARAM wparam, LPARAM lparam)
+{
+    HANDLE hdevice = (HANDLE) lparam;
+
+    memset(joystick_failed, 0, sizeof(joystick_failed));
+
+    if (wparam == GIDC_ARRIVAL) {
+        for (int i = 0; i < joysticks_present; i++) {
+            if (raw_joystick_state[i].hdevice == hdevice)
+                return;
+        }
+        joystick_add_device(hdevice);
+    } else if (wparam == GIDC_REMOVAL) {
+        for (int i = 0; i < joysticks_present; i++) {
+            if (raw_joystick_state[i].hdevice == hdevice) {
+                raw_joystick_state[i].hdevice = NULL;
+                free(raw_joystick_state[i].data);
+                raw_joystick_state[i].data = NULL;
+                joystick_log("joystick_device_change: slot %d removed\n", i);
+                break;
+            }
+        }
+    }
+}
+
+/* A registration with no target window (hwndTarget NULL) follows the
+   keyboard focus (RAWINPUTDEVICE structure reference). Registered that
+   way, as before, on Windows 10 and 11 we observed no
+   WM_INPUT_DEVICE_CHANGE at all, so the joysticks are registered for this
+   message-only window, made on the UI thread before the main window
+   exists. Their WM_INPUT reports still reach the UI's raw input handling,
+   which takes WM_INPUT for any window of the thread, and without
+   RIDEV_INPUTSINK they still arrive only while 86Box is in the
+   foreground. */
+static LRESULT CALLBACK
+joystick_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_INPUT_DEVICE_CHANGE) {
+        joystick_device_change(wparam, lparam);
+        return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static HWND
+joystick_create_notify_window(void)
+{
+    WNDCLASSW wc = { 0 };
+
+    wc.lpfnWndProc   = joystick_notify_proc;
+    wc.hInstance     = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"86BoxJoystickNotify";
+    RegisterClassW(&wc);
+
+    return CreateWindowExW(0, wc.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+}
+
 void
 joystick_init(void)
 {
-    UINT size = 0;
     atexit(joystick_close);
 
     joysticks_present = 0;
@@ -320,63 +502,27 @@ joystick_init(void)
     GetRawInputDeviceList(deviceList, &raw_devices, sizeof(RAWINPUTDEVICELIST));
 
     for (int i = 0; i < raw_devices; i++) {
-        PRID_DEVICE_INFO info = NULL;
-
-        if (joysticks_present >= MAX_PLAT_JOYSTICKS)
-            break;
-        if (deviceList[i].dwType != RIM_TYPEHID)
-            continue;
-
-        /* Get device info: hardware IDs and usage IDs */
-        GetRawInputDeviceInfoA(deviceList[i].hDevice, RIDI_DEVICEINFO, NULL, &size);
-        info         = malloc(size);
-        info->cbSize = sizeof(RID_DEVICE_INFO);
-        if (GetRawInputDeviceInfoA(deviceList[i].hDevice, RIDI_DEVICEINFO, info, &size) <= 0)
-            goto end_loop;
-
-        /* If this is not a joystick/gamepad, skip */
-        if (info->hid.usUsagePage != HID_USAGE_PAGE_GENERIC)
-            goto end_loop;
-        if (info->hid.usUsage != HID_USAGE_GENERIC_JOYSTICK && info->hid.usUsage != HID_USAGE_GENERIC_GAMEPAD)
-            goto end_loop;
-
-        plat_joystick_state_t *joy    = &plat_joystick_state[joysticks_present];
-        raw_joystick_t        *rawjoy = &raw_joystick_state[joysticks_present];
-        rawjoy->hdevice               = deviceList[i].hDevice;
-
-        joystick_get_capabilities(rawjoy, joy);
-        joystick_get_device_name(rawjoy, joy, info);
-
-        /* The POV values are only written when the device sends its first
-           input report, and 0 means "up" (hundredths of a degree). Start them
-           at -1, the released value win_joystick_handle() stores when the hat
-           is not pressed (low word 0xFFFF, the centered position in the
-           DirectInput DIJOYSTATE structure reference), so an untouched hat
-           does not read as held up until then. */
-        for (int pov_nr = 0; pov_nr < MAX_JOY_POVS; pov_nr++)
-            joy->p[pov_nr] = -1;
-
-        joystick_log("joystick_init: %s - %d buttons, %d axes, %d POVs\n",
-                     joy->name, joy->nr_buttons, joy->nr_axes, joy->nr_povs);
-
-        joysticks_present++;
-
-end_loop:
-        free(info);
+        if (deviceList[i].dwType == RIM_TYPEHID)
+            joystick_add_device(deviceList[i].hDevice);
     }
 
     free(deviceList);
     joystick_log("joystick_init: joysticks_present=%i\n", joysticks_present);
 
-    /* Initialize the RawInput (joystick and gamepad) module. */
+    /* Initialize the RawInput (joystick and gamepad) module. A pad
+       connected between the device list above and this call is bound by its
+       first report (win_joystick_handle()); on Windows 10 and 11 we also
+       observed a GIDC_ARRIVAL for every connected device when registering
+       with RIDEV_DEVNOTIFY. */
     RAWINPUTDEVICE ridev[2];
-    ridev[0].dwFlags     = 0;
-    ridev[0].hwndTarget  = NULL;
+    joystick_notify_window = joystick_create_notify_window();
+    ridev[0].dwFlags     = joystick_notify_window ? RIDEV_DEVNOTIFY : 0;
+    ridev[0].hwndTarget  = joystick_notify_window;
     ridev[0].usUsagePage = HID_USAGE_PAGE_GENERIC;
     ridev[0].usUsage     = HID_USAGE_GENERIC_JOYSTICK;
 
-    ridev[1].dwFlags     = 0;
-    ridev[1].hwndTarget  = NULL;
+    ridev[1].dwFlags     = ridev[0].dwFlags;
+    ridev[1].hwndTarget  = joystick_notify_window;
     ridev[1].usUsagePage = HID_USAGE_PAGE_GENERIC;
     ridev[1].usUsage     = HID_USAGE_GENERIC_GAMEPAD;
 
@@ -399,6 +545,20 @@ joystick_close(void)
     ridev[1].usUsage     = HID_USAGE_GENERIC_GAMEPAD;
 
     RegisterRawInputDevices(ridev, 2, sizeof(RAWINPUTDEVICE));
+
+    if (joystick_notify_window) {
+        DestroyWindow(joystick_notify_window);
+        UnregisterClassW(L"86BoxJoystickNotify", GetModuleHandleW(NULL));
+        joystick_notify_window = NULL;
+    }
+
+    for (int i = 0; i < MAX_PLAT_JOYSTICKS; i++) {
+        raw_joystick_state[i].hdevice = NULL;
+        free(raw_joystick_state[i].data);
+        free(raw_joystick_state[i].path);
+        raw_joystick_state[i].data = NULL;
+        raw_joystick_state[i].path = NULL;
+    }
 }
 
 void
@@ -414,8 +574,21 @@ win_joystick_handle(PRAWINPUT raw)
             break;
         }
     }
-    if (j == -1)
-        return;
+    /* A device that sends input from a handle no slot holds is bound now:
+       its arrival notification may have come while its details could not
+       yet be read, and then nothing else would retry. */
+    if (j == -1) {
+        for (int i = 0; i < JOYSTICK_FAILED_MAX; i++) {
+            if (joystick_failed[i] == raw->header.hDevice)
+                return;
+        }
+        j = joystick_add_device(raw->header.hDevice);
+        if (j == -1) {
+            joystick_failed[joystick_failed_next] = raw->header.hDevice;
+            joystick_failed_next                  = (joystick_failed_next + 1) % JOYSTICK_FAILED_MAX;
+            return;
+        }
+    }
 
     /* Read buttons */
     USAGE usage_list[128] = { 0 };
@@ -521,9 +694,16 @@ joystick_process(uint8_t gp)
 
     for (int js = 0; js < joystick_get_max_joysticks(joystick_type[gp]); js++) {
         /* A host joystick named in the configuration but not connected has
-           no slot filled in, so it reads as no joystick at all: its slot
+           no device in its slot, so it reads as no joystick at all: its slot
            would give POV 0, which is the hat held up. */
-        if (joystick_state[gp][js].plat_joystick_nr && (joystick_state[gp][js].plat_joystick_nr <= joysticks_present)) {
+        int present = joystick_state[gp][js].plat_joystick_nr && (joystick_state[gp][js].plat_joystick_nr <= joysticks_present)
+                      && raw_joystick_state[joystick_state[gp][js].plat_joystick_nr - 1].hdevice;
+
+        /* Pairs with the barrier in joystick_add_device() before the handle
+           is set: the slot's fields are read only after the handle. */
+        MemoryBarrier();
+
+        if (present) {
             int joystick_nr = joystick_state[gp][js].plat_joystick_nr - 1;
 
             for (int axis_nr = 0; axis_nr < joystick_get_axis_count(joystick_type[gp]); axis_nr++)

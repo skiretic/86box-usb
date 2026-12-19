@@ -1756,6 +1756,7 @@ pc_init_modules(void)
 
     keyboard_init();
     joystick_init();
+    joystick_apply_default_axis_mapping();
 
     video_init();
 

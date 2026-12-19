@@ -6,7 +6,7 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          RawInput joystick interface.
+ *          Raw Input and XInput joystick interface.
  *
  * Authors: Miran Grca, <mgrca8@gmail.com>
  *          GH Cao, <driver1998.ms@outlook.com>
@@ -21,6 +21,7 @@
 #include <hidclass.h>
 #include <hidusage.h>
 #include <hidsdi.h>
+#include <xinput.h>
 #define _USE_MATH_DEFINES
 #include <math.h>
 #include <stdarg.h>
@@ -78,6 +79,9 @@ typedef struct {
     HANDLE               hdevice;
     PHIDP_PREPARSED_DATA data;
     WCHAR               *path; /* device interface path, kept to know the pad again */
+    int                  xinput; /* XInput user index + 1, 0 for a Raw Input device */
+    volatile LONG        xinput_connected;
+    LONGLONG             xinput_read_time; /* emulation thread only */
 
     USAGE usage_button[256];
 
@@ -111,6 +115,60 @@ static HWND joystick_notify_window = NULL;
 #define JOYSTICK_FAILED_MAX 8
 static HANDLE joystick_failed[JOYSTICK_FAILED_MAX];
 static int    joystick_failed_next = 0;
+
+/* Xbox-type pads are read through XInput rather than Raw Input. Windows'
+   HID view of them (what Raw Input sees) puts both triggers on one axis,
+   centered at rest, so a trigger cannot be read on its own and both
+   pressed together read as neither pressed (Microsoft's "XInput and
+   DirectInput" article). XInput gives each trigger its own value, 0 at
+   rest.
+
+   Windows documents no way to tell which XInput user (0 to 3) a given Raw
+   Input device is. The same article only says that an XInput device has
+   "IG_" in its device path, and the IG_ number is not the user index. So
+   these pads are read wholly through XInput, one slot per XInput user, and
+   their IG_ devices are left out of Raw Input. Without the XInput library
+   they stay on Raw Input as before.
+
+   A slot has the axes left stick X and Y, right stick X and Y, left
+   trigger, right trigger, in the order of the emulated USB gamepad's axes,
+   so its default one-to-one mapping puts each where it belongs; buttons A,
+   B, X, Y, LB, RB, Back, Start, left stick, right stick; one POV from the
+   D-pad. */
+typedef DWORD(WINAPI *xinput_get_state_t)(DWORD user, XINPUT_STATE *state);
+
+#define JOYSTICK_XINPUT_AXES    6
+#define JOYSTICK_XINPUT_BUTTONS 10
+
+static HMODULE            xinput_dll       = NULL;
+static xinput_get_state_t xinput_get_state = NULL;
+static LONGLONG           xinput_qpc_freq  = 1;
+
+/* The IG_ devices left to XInput. XInput serves at most XUSER_MAX_COUNT
+   pads, so any further one stays on Raw Input. With more than that many
+   Xbox pads connected at start, which one stays on Raw Input is arbitrary:
+   Windows documents no mapping between XInput users and HID devices. For
+   the same reason, a pad left on Raw Input can also be read through XInput
+   once XInput gives it a user index another pad has freed. An entry is
+   cleared on the device's removal notice; a device unplugged between the
+   startup enumeration and RegisterRawInputDevices sends none, and keeps
+   its seat until restart. */
+static HANDLE xinput_hid[XUSER_MAX_COUNT];
+
+/* XInputGetState does not report the Guide button, so a guest pad's Guide
+   button reads as released. */
+static const WORD xinput_buttons[JOYSTICK_XINPUT_BUTTONS] = {
+    XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y,
+    XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_RIGHT_SHOULDER,
+    XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_START,
+    XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_THUMB
+};
+static const char *xinput_button_names[JOYSTICK_XINPUT_BUTTONS] = {
+    "A", "B", "X", "Y", "LB", "RB", "Back", "Start", "Left stick", "Right stick"
+};
+static const char *xinput_axis_names[JOYSTICK_XINPUT_AXES] = {
+    "X", "Y", "RX", "RY", "Left trigger", "Right trigger"
+};
 
 /* We only use the first 32 buttons reported, from Usage ID 1-128 */
 void
@@ -362,6 +420,23 @@ joystick_add_device(HANDLE hdevice)
     path = joystick_get_device_path(hdevice);
     if (path == NULL)
         return -1;
+    if (xinput_get_state && (wcsstr(path, L"IG_") || wcsstr(path, L"ig_"))) {
+        int free_nr = -1;
+
+        for (int i = XUSER_MAX_COUNT - 1; i >= 0; i--) {
+            if (xinput_hid[i] == hdevice) {
+                free(path);
+                return -1;
+            }
+            if (xinput_hid[i] == NULL)
+                free_nr = i;
+        }
+        if (free_nr != -1) {
+            xinput_hid[free_nr] = hdevice;
+            free(path);
+            return -1;
+        }
+    }
 
     for (int i = 0; i < joysticks_present; i++) {
         if ((raw_joystick_state[i].path != NULL) && !wcscmp(raw_joystick_state[i].path, path)) {
@@ -424,6 +499,137 @@ joystick_add_device(HANDLE hdevice)
     return slot;
 }
 
+static void
+joystick_xinput_neutral(plat_joystick_state_t *joy)
+{
+    for (int axis_nr = 0; axis_nr < JOYSTICK_XINPUT_AXES; axis_nr++)
+        joy->a[axis_nr] = 0;
+    /* A trigger at rest is the bottom of its range. */
+    joy->a[4] = joy->a[5] = -32768;
+    memset(joy->b, 0, sizeof(joy->b));
+    joy->p[0] = -1;
+}
+
+/* Give every connected XInput user without a connected slot one: the slot
+   it had before, or the next free slot. Runs on the UI thread, at start,
+   on each device arrival and then about once a second: Microsoft's "Getting Started With XInput"
+   asks that a user with no controller not be polled every frame, as that
+   call is costly. Connected users are read by joystick_process(). */
+static void
+joystick_xinput_scan(void)
+{
+    XINPUT_STATE state;
+
+    if (xinput_get_state == NULL)
+        return;
+
+    for (int user = 0; user < XUSER_MAX_COUNT; user++) {
+        int slot = -1;
+
+        for (int i = 0; i < joysticks_present; i++) {
+            if (raw_joystick_state[i].xinput == (user + 1)) {
+                slot = i;
+                break;
+            }
+        }
+        if ((slot != -1) && raw_joystick_state[slot].xinput_connected)
+            continue;
+        if (xinput_get_state(user, &state) != ERROR_SUCCESS)
+            continue;
+
+        if (slot == -1) {
+            if (joysticks_present >= MAX_PLAT_JOYSTICKS)
+                return;
+            slot = joysticks_present;
+
+            plat_joystick_state_t *joy = &plat_joystick_state[slot];
+
+            memset(&raw_joystick_state[slot], 0, sizeof(raw_joystick_t));
+            memset(joy, 0, sizeof(plat_joystick_state_t));
+            raw_joystick_state[slot].xinput = user + 1;
+
+            sprintf(joy->name, "XInput controller %d", user + 1);
+            joy->nr_axes = JOYSTICK_XINPUT_AXES;
+            for (int axis_nr = 0; axis_nr < JOYSTICK_XINPUT_AXES; axis_nr++) {
+                sprintf(joy->axis[axis_nr].name, "%s", xinput_axis_names[axis_nr]);
+                joy->axis[axis_nr].id = axis_nr;
+            }
+            joy->nr_buttons = JOYSTICK_XINPUT_BUTTONS;
+            for (int button_nr = 0; button_nr < JOYSTICK_XINPUT_BUTTONS; button_nr++)
+                sprintf(joy->button[button_nr].name, "%s", xinput_button_names[button_nr]);
+            joy->nr_povs = 1;
+            sprintf(joy->pov[0].name, "D-pad");
+            joystick_xinput_neutral(joy);
+
+            /* The emulation thread reads the slot once it is counted. */
+            MemoryBarrier();
+            joysticks_present++;
+        }
+
+        joystick_log("joystick_xinput_scan: user %d in slot %d\n", user, slot);
+
+        /* The emulation thread reads the slot once this is set. */
+        MemoryBarrier();
+        InterlockedExchange(&raw_joystick_state[slot].xinput_connected, 1);
+    }
+}
+
+/* Read an XInput slot's pad. When the pad has gone, the slot is set to
+   the rest state and left to joystick_xinput_scan(). Runs on the
+   emulation thread. */
+static void
+joystick_xinput_read(int slot)
+{
+    plat_joystick_state_t *joy = &plat_joystick_state[slot];
+    XINPUT_STATE           state;
+    DWORD                  pid = 0;
+    int                    pov = -1;
+    int                    x;
+    int                    y;
+    LARGE_INTEGER          now;
+
+    /* joystick_process() runs far more often than a pad can change, so
+       read the pad at most every 4 ms and keep the last state in
+       between. */
+    QueryPerformanceCounter(&now);
+    if ((now.QuadPart - raw_joystick_state[slot].xinput_read_time) < (xinput_qpc_freq / 250))
+        return;
+    raw_joystick_state[slot].xinput_read_time = now.QuadPart;
+
+    if (xinput_get_state(raw_joystick_state[slot].xinput - 1, &state) != ERROR_SUCCESS) {
+        joystick_xinput_neutral(joy);
+        InterlockedExchange(&raw_joystick_state[slot].xinput_connected, 0);
+        return;
+    }
+
+    /* XInput reads the pad whether or not 86Box has the focus. Raw Input
+       sends nothing while another program is in the foreground, so keep
+       the last state then as well. */
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (pid != GetCurrentProcessId())
+        return;
+
+    /* Sticks are -32768 to 32767 with up positive; the slot has down
+       positive, as the HID view of the pad does. Triggers are 0 to 255. */
+    joy->a[0] = state.Gamepad.sThumbLX;
+    joy->a[1] = (state.Gamepad.sThumbLY == -32768) ? 32767 : -state.Gamepad.sThumbLY;
+    joy->a[2] = state.Gamepad.sThumbRX;
+    joy->a[3] = (state.Gamepad.sThumbRY == -32768) ? 32767 : -state.Gamepad.sThumbRY;
+    joy->a[4] = ((state.Gamepad.bLeftTrigger * 65535) / 255) - 32768;
+    joy->a[5] = ((state.Gamepad.bRightTrigger * 65535) / 255) - 32768;
+
+    for (int button_nr = 0; button_nr < JOYSTICK_XINPUT_BUTTONS; button_nr++)
+        joy->b[button_nr] = (state.Gamepad.wButtons & xinput_buttons[button_nr]) ? 128 : 0;
+
+    /* D-pad to a POV in hundredths of a degree, clockwise from up; opposite
+       directions pressed together cancel. */
+    x = !!(state.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) - !!(state.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT);
+    y = !!(state.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) - !!(state.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_UP);
+    if (x || y)
+        pov = ((int) (atan2((double) x, (double) -y) * 18000.0 / M_PI) + 36000) % 36000;
+    joy->p[0] = pov;
+}
+
 /* Device arrival and removal, from WM_INPUT_DEVICE_CHANGE (the
    RegisterRawInputDevices RIDEV_DEVNOTIFY flag). A pad that goes away
    leaves its slot empty, so it reads as no joystick rather than holding
@@ -436,12 +642,24 @@ joystick_device_change(WPARAM wparam, LPARAM lparam)
     memset(joystick_failed, 0, sizeof(joystick_failed));
 
     if (wparam == GIDC_ARRIVAL) {
+        int known = 0;
+
         for (int i = 0; i < joysticks_present; i++) {
-            if (raw_joystick_state[i].hdevice == hdevice)
-                return;
+            if (raw_joystick_state[i].hdevice == hdevice) {
+                known = 1;
+                break;
+            }
         }
-        joystick_add_device(hdevice);
+        if (!known)
+            joystick_add_device(hdevice);
+        /* An Xbox pad plugged in now is picked up at once if XInput already
+           reports it, otherwise by the once-a-second check. */
+        joystick_xinput_scan();
     } else if (wparam == GIDC_REMOVAL) {
+        for (int i = 0; i < XUSER_MAX_COUNT; i++) {
+            if (xinput_hid[i] == hdevice)
+                xinput_hid[i] = NULL;
+        }
         for (int i = 0; i < joysticks_present; i++) {
             if (raw_joystick_state[i].hdevice == hdevice) {
                 raw_joystick_state[i].hdevice = NULL;
@@ -470,6 +688,10 @@ joystick_notify_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         joystick_device_change(wparam, lparam);
         return 0;
     }
+    if (msg == WM_TIMER) {
+        joystick_xinput_scan();
+        return 0;
+    }
 
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
@@ -494,6 +716,25 @@ joystick_init(void)
 
     joysticks_present = 0;
     memset(raw_joystick_state, 0, sizeof(raw_joystick_t) * MAX_PLAT_JOYSTICKS);
+    memset(xinput_hid, 0, sizeof(xinput_hid));
+
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
+    xinput_qpc_freq = freq.QuadPart;
+
+    /* XInput 1.4 ships with Windows 8 and later, 9.1.0 with Windows 7.
+       LOAD_LIBRARY_SEARCH_SYSTEM32 needs update KB2533623 on Windows 7;
+       if neither library loads, Xbox pads stay on Raw Input. */
+    if (xinput_dll == NULL)
+        xinput_dll = LoadLibraryExW(L"xinput1_4.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (xinput_dll == NULL)
+        xinput_dll = LoadLibraryExW(L"xinput9_1_0.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (xinput_dll != NULL)
+        xinput_get_state = (xinput_get_state_t) (void *) GetProcAddress(xinput_dll, "XInputGetState");
+
+    /* XInput pads first, so a lone Xbox pad keeps slot 1 as it had on Raw
+       Input. */
+    joystick_xinput_scan();
 
     /* Get a list of raw input devices from Windows */
     UINT raw_devices = 0;
@@ -528,6 +769,9 @@ joystick_init(void)
 
     if (!RegisterRawInputDevices(ridev, 2, sizeof(RAWINPUTDEVICE)))
         fatal("plat_joystick_init: RegisterRawInputDevices failed\n");
+
+    if (joystick_notify_window && xinput_get_state)
+        SetTimer(joystick_notify_window, 1, 1000, NULL);
 }
 
 void
@@ -547,6 +791,7 @@ joystick_close(void)
     RegisterRawInputDevices(ridev, 2, sizeof(RAWINPUTDEVICE));
 
     if (joystick_notify_window) {
+        KillTimer(joystick_notify_window, 1);
         DestroyWindow(joystick_notify_window);
         UnregisterClassW(L"86BoxJoystickNotify", GetModuleHandleW(NULL));
         joystick_notify_window = NULL;
@@ -558,7 +803,11 @@ joystick_close(void)
         free(raw_joystick_state[i].path);
         raw_joystick_state[i].data = NULL;
         raw_joystick_state[i].path = NULL;
+        raw_joystick_state[i].xinput_connected = 0;
     }
+
+    /* The XInput library stays loaded: the emulation thread may still be
+       in a read, and it goes with the process. */
 }
 
 void
@@ -566,6 +815,11 @@ win_joystick_handle(PRAWINPUT raw)
 {
     HRESULT r;
     int     j = -1; /* current joystick index, -1 when not found */
+
+    /* XInput slots have no Raw Input handle, so a report without one must
+       not match them. */
+    if (raw->header.hDevice == NULL)
+        return;
 
     /* If the input is not from a known device, we ignore it */
     for (int i = 0; i < joysticks_present; i++) {
@@ -696,12 +950,25 @@ joystick_process(uint8_t gp)
         /* A host joystick named in the configuration but not connected has
            no device in its slot, so it reads as no joystick at all: its slot
            would give POV 0, which is the hat held up. */
-        int present = joystick_state[gp][js].plat_joystick_nr && (joystick_state[gp][js].plat_joystick_nr <= joysticks_present)
-                      && raw_joystick_state[joystick_state[gp][js].plat_joystick_nr - 1].hdevice;
+        int present = joystick_state[gp][js].plat_joystick_nr && (joystick_state[gp][js].plat_joystick_nr <= joysticks_present);
 
-        /* Pairs with the barrier in joystick_add_device() before the handle
-           is set: the slot's fields are read only after the handle. */
+        if (present) {
+            const raw_joystick_t *rawjoy = &raw_joystick_state[joystick_state[gp][js].plat_joystick_nr - 1];
+
+            /* An XInput slot always counts: while its pad is gone it holds
+               the pad's rest state (triggers released, hat centered), which
+               the absent branch below cannot give, as 0 is a trigger half
+               pressed. */
+            present = rawjoy->hdevice || rawjoy->xinput;
+        }
+
+        /* Pairs with the barriers in joystick_add_device() and
+           joystick_xinput_scan(): the slot's fields are read only after the
+           handle, the slot count or the connected flag. */
         MemoryBarrier();
+
+        if (present && raw_joystick_state[joystick_state[gp][js].plat_joystick_nr - 1].xinput_connected)
+            joystick_xinput_read(joystick_state[gp][js].plat_joystick_nr - 1);
 
         if (present) {
             int joystick_nr = joystick_state[gp][js].plat_joystick_nr - 1;

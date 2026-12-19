@@ -956,9 +956,8 @@ joystick_process(uint8_t gp)
             const raw_joystick_t *rawjoy = &raw_joystick_state[joystick_state[gp][js].plat_joystick_nr - 1];
 
             /* An XInput slot always counts: while its pad is gone it holds
-               the pad's rest state (triggers released, hat centered), which
-               the absent branch below cannot give, as 0 is a trigger half
-               pressed. */
+               the pad's rest state (triggers released, hat centered), and
+               that goes through the configured mapping like a live pad. */
             present = rawjoy->hdevice || rawjoy->xinput;
         }
 

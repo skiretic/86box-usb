@@ -44,6 +44,8 @@
 #define PC9801BX4_BACKUP_RAM_FILE "pc9801bx4_sram.nvr"
 #define PC9821XE10_BACKUP_RAM_FILE "pc9821xe10_sram.nvr"
 #define PC9821AP2_MEMSW_FILE      "pc9821ap2_memsw.nvr"
+#define PC9821AN_BACKUP_RAM_FILE  "pc9821an_sram.nvr"
+#define PC9821AN_MEMSW_FILE       "pc9821an_memsw.nvr"
 #define PC98_MEMSW_FILE           "pc98_memsw.nvr"
 
 #define PC98_DEFAULT_ACTIVE_START 25u
@@ -1239,9 +1241,6 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
         unsigned       addr_pitch  = g->pitch >> pitch_shift;
         if (!addr_pitch)
             addr_pitch = 40u;
-        unsigned display_pitch = g->pitch >> pitch_shift;
-        if (!display_pitch)
-            display_pitch = 40u;
         unsigned width_words = g->aw ? (g->aw >> pitch_shift) : 40u;
         if (width_words > 40u)
             width_words = 40u;
@@ -1272,9 +1271,12 @@ pc98_render_graphics(pc98_86box_t *d, unsigned first, unsigned last)
                     continue;
 
                 for (unsigned w = 0; w < width_words; w++) {
-                    /* Each plane is a 32 KB window, so the word address wraps
-                     * at 16384 words (14 bits), not at the 16000-word picture. */
-                    const uint32_t wa = (line_addr + (area.wd + 1u) * (w % display_pitch)) & 0x3fffu;
+                    /* The display address counts on across the whole line; PITCH
+                     * only sets where the next line starts, so a pitch narrower
+                     * than AW runs into the following line's data.  Each plane
+                     * is a 32 KB window, so the word address wraps at 16384
+                     * words (14 bits), not at the 16000-word picture. */
+                    const uint32_t wa = (line_addr + (area.wd + 1u) * w) & 0x3fffu;
                     const uint16_t pb = v->gvram[v->display_page & 1][PC98_PLANE_B][wa];
                     const uint16_t pr = v->gvram[v->display_page & 1][PC98_PLANE_R][wa];
                     const uint16_t pg = v->gvram[v->display_page & 1][PC98_PLANE_G][wa];
@@ -1936,7 +1938,7 @@ pc98_raster_limits(const pc98_86box_t *d, uint16_t *total_lines,
     unsigned active = (unsigned) g->vbp + g->al;
     unsigned top    = g->vbp;
 
-    if (!g->al || !g->vs || total <= active || total > 1024u) {
+    if (!g->al || !g->vs || total <= active) {
         total        = PC98_DEFAULT_TOTAL_LINES;
         active       = PC98_DEFAULT_ACTIVE_END;
         top          = PC98_DEFAULT_ACTIVE_START;
@@ -2375,6 +2377,19 @@ pc9821ap2_available(void)
 }
 
 static int
+pc9821an_available(void)
+{
+    return pc9821an_ipl_available() && pc98_rom_has_size(PC98_FONT_PATH, PC98_FONT_DUMP_SIZE) && pc98_rom_has_size(PC98_KANJI_X01_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X02_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X03_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X04_PATH, 0x8000u);
+}
+
+/* The A-Mate family's memory-switch NVR file. */
+static const char *
+pc98_ap2_memsw_file(void)
+{
+    return (pc98_board_variant == PC98_VARIANT_AN) ? PC9821AN_MEMSW_FILE : PC9821AP2_MEMSW_FILE;
+}
+
+static int
 pc98_fonts_available(void)
 {
     return pc98_rom_has_size(PC98_FONT_PATH, PC98_FONT_DUMP_SIZE) && pc98_rom_has_size(PC98_KANJI_X01_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X02_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X03_PATH, 0x8000u) && pc98_rom_has_size(PC98_KANJI_X04_PATH, 0x8000u);
@@ -2392,7 +2407,7 @@ static const char *
 pc98_backup_ram_file(pc98_model_t model)
 {
     if (model == PC98_MODEL_AP2)
-        return PC9821AP2_BACKUP_RAM_FILE;
+        return (pc98_board_variant == PC98_VARIANT_AN) ? PC9821AN_BACKUP_RAM_FILE : PC9821AP2_BACKUP_RAM_FILE;
     if (model == PC98_MODEL_BX4)
         return (pc98_board_variant == PC98_VARIANT_XE10) ? PC9821XE10_BACKUP_RAM_FILE : PC9801BX4_BACKUP_RAM_FILE;
     return NULL;
@@ -2434,15 +2449,20 @@ pc9801_video_set_cg_backup(void *priv, int select)
 /* The Ap2 memory switches sit in battery-backed RAM behind the tail of text
  * VRAM, so they keep their values across power cycles.  Whether POST then
  * keeps them is the guest's choice: SETUP's memory-switch option (DIP SW2-5)
- * makes the BIOS rewrite its defaults at every boot.  Without a saved image
- * the NEC defaults from pc98_video_init() stay in place. */
+ * makes the BIOS rewrite its defaults at every boot. */
 static void
 pc98_memsw_load(pc98_86box_t *d)
 {
+    /* MSW4 bit 3 (A3FEEh) defaults on for built-in FM sound. A saved
+     * switch image takes precedence, even when the guest cleared it. */
+    if ((d->core.model == PC98_MODEL_AP2) ||
+        ((d->core.model == PC98_MODEL_DA) && machine_get_config_int("onboard_sound")))
+        d->core.memsw[7] |= 0x08u;
+
     d->memsw_dirty = 0;
     if (d->core.model == PC98_MODEL_AP2) {
         uint8_t memsw[sizeof(d->core.memsw)];
-        FILE   *f = nvr_fopen(PC9821AP2_MEMSW_FILE, "rb");
+        FILE   *f = nvr_fopen((char *) pc98_ap2_memsw_file(), "rb");
 
         if (!f)
             return;
@@ -2465,7 +2485,7 @@ static int
 pc98_memsw_save(pc98_86box_t *d)
 {
     if (d->core.model == PC98_MODEL_AP2) {
-        FILE *f = nvr_fopen(PC9821AP2_MEMSW_FILE, "wb");
+        FILE *f = nvr_fopen((char *) pc98_ap2_memsw_file(), "wb");
 
         if (!f)
             return 0;
@@ -2899,6 +2919,30 @@ const device_t pc9821ap2_video_device = {
     .config        = pc9821ap2_video_config
 };
 
+/* The PC-9821An/U8W's S3 is on the motherboard (PC-9821A-E01 equivalent, a
+ * dedicated connector under the C-Bus unit), modelled as the Ap2's G8PHH
+ * design; one teardown gives it 2 MB of VRAM.  The An/C9T instead has an
+ * MGA-II PC-9821A-E11 in slot 4. */
+static const device_config_t pc9821an_video_config[] = {
+    { .name = "onboard_s3", .description = "Onboard S3 86C928 (1 MB, An/U8W)",
+      .type = CONFIG_BINARY, .default_int = 0 },
+    { .name = "", .type = CONFIG_END }
+};
+
+const device_t pc9821an_video_device = {
+    .name          = "NEC PC-9821 dual GDC + GRCG/EGC/PEGC",
+    .internal_name = "pc9821an_video",
+    .flags         = DEVICE_ONBOARD,
+    .local         = PC98_MODEL_AP2,
+    .init          = pc98_init,
+    .close         = pc98_close,
+    .reset         = pc98_reset,
+    .available     = pc9821an_available,
+    .speed_changed = pc98_speed_changed,
+    .force_redraw  = pc98_force_redraw,
+    .config        = pc9821an_video_config
+};
+
 static const device_config_t pc9801bx4_video_config[] = {
     { .name        = "linear_line_doubling",
       .description = "Linear interpolation (200-line graphics)",
@@ -2912,7 +2956,7 @@ static const device_config_t pc9801bx4_video_config[] = {
 };
 
 const device_t pc9801bx4_video_device = {
-    .name          = "NEC PC-9801BX4 legacy graphics (experimental)",
+    .name          = "NEC PC-9801BX4 graphics",
     .internal_name = "pc9801bx4_video",
     .flags         = DEVICE_ONBOARD,
     .local         = PC98_MODEL_BX4,
@@ -2937,7 +2981,7 @@ static const device_config_t pc9821xe10_video_config[] = {
 };
 
 const device_t pc9821xe10_video_device = {
-    .name          = "NEC PC-9821Xe10 graphics (experimental)",
+    .name          = "NEC PC-9821Xe10 graphics",
     .internal_name = "pc9821xe10_video",
     .flags         = DEVICE_ONBOARD,
     .local         = PC98_MODEL_BX4,
@@ -2953,7 +2997,7 @@ const device_t pc9821xe10_video_device = {
 /* The DA is VX-class video: dual GDC, GRCG and EGC, 640x400.  What differs
  * is the firmware: 256 KiB in two EPROMs and a software-DIP setup menu. */
 const device_t pc9801da_video_device = {
-    .name          = "NEC PC-9801DA dual GDC + GRCG/EGC (experimental)",
+    .name          = "NEC PC-9801DA dual GDC + GRCG/EGC",
     .internal_name = "pc9801da_video",
     .flags         = DEVICE_ONBOARD,
     .local         = PC98_MODEL_DA,

@@ -49,6 +49,7 @@
 #include <86box/86box.h>
 #include "cpu.h"
 #include <86box/device.h>
+#include <86box/ec1834.h>
 #include <86box/timer.h>
 #include <86box/cassette.h>
 #include <86box/cartridge.h>
@@ -1145,6 +1146,8 @@ load_input_devices(void)
             keyboard_type = KEYBOARD_TYPE_INTERNAL;
         else if (kbd == &keyboard_mindset_device)
             keyboard_type = KEYBOARD_TYPE_INTERNAL;
+        else if (kbd == &keyboard_k7673_device)
+            keyboard_type = KEYBOARD_TYPE_INTERNAL;
         else if (machine_has_bus(machine, MACHINE_BUS_PS2_PORTS))
             keyboard_type = KEYBOARD_TYPE_PS2;
         else if (machine_has_bus(machine, MACHINE_BUS_ISA16) ||
@@ -1436,6 +1439,146 @@ load_sound(void)
     fm_radio_load_ini(config);
 }
 
+/* Read the settings a modem stored with AT&W. Returns their size, 0 if there are none. */
+static size_t
+modem_profile_read(const char *fmt, int instance, uint8_t *buf, size_t size)
+{
+    char   fn[512];
+    size_t len;
+    FILE  *f;
+
+    snprintf(fn, sizeof(fn), fmt, machine_get_internal_name(), instance);
+    f = nvr_fopen(fn, "rb");
+    if (f == NULL)
+        return 0;
+
+    len = fread(buf, 1, size, f);
+    fclose(f);
+
+    return len;
+}
+
+/* Migrate the old network card modem to the modem device of the COM port it was on. Both have the
+   same configuration section and stored settings, but with the number of the network card on the
+   former and the number of the COM port on the latter, so those have to move as well. */
+static void
+migrate_net_modem(void)
+{
+    static const char *const net_keys[] = { "card", "net_type", "host_device", "link" };
+
+    ini_section_t net   = ini_find_section(config, "Network");
+    ini_section_t ports;
+    ini_t         old   = NULL;
+    uint8_t       profile[NET_CARD_MAX][256];
+    size_t        profile_len[NET_CARD_MAX] = { 0 };
+    int           port[NET_CARD_MAX];         /* COM port to migrate to, -1 for none */
+    int           is_modem[NET_CARD_MAX] = { 0 };
+    int           used[SERIAL_MAX]       = { 0 }; /* the COM port has a modem in the end */
+    char          temp[512];
+    const char   *p;
+
+    /* Take the old modems and their settings out before putting anything in its new place,
+       as one modem's new number can be another one's old number. */
+    for (int c = 0; c < NET_CARD_MAX; c++) {
+        port[c] = -1;
+
+        sprintf(temp, "net_%02i_card", c + 1);
+        p = ini_section_get_string(net, temp, "none");
+        if (c == 0) /* legacy configuration which supported only one NIC */
+            p = ini_section_get_string(net, "net_card", (char *) p);
+        if (strcmp(p, "modem"))
+            continue;
+        is_modem[c] = 1;
+
+        if (old == NULL)
+            old = ini_new();
+
+        for (int i = 0; i < (sizeof(net_keys) / sizeof(net_keys[0])); i++) {
+            sprintf(temp, "net_%02i_%s", c + 1, net_keys[i]);
+            ini_section_delete_var(net, temp);
+        }
+        if (c == 0) {
+            ini_section_delete_var(net, "net_card");
+            ini_section_delete_var(net, "net_type");
+            ini_section_delete_var(net, "net_host_device");
+        }
+
+        sprintf(temp, "%s #%i", char_modem_device.name, c + 1);
+        ini_section_t sec = ini_find_section(config, temp);
+        port[c]           = ini_section_get_int(sec, "port", 0);
+        ini_copy_section(ini_find_or_create_section(old, temp), sec);
+
+        /* The first modem got the port when more than one was set to it. */
+        if ((port[c] < 0) || (port[c] >= (SERIAL_MAX - 1)) || used[port[c]]) {
+            port[c] = -1;
+            continue;
+        }
+        used[port[c]] = 1;
+
+        profile_len[c] = modem_profile_read("%s_modem_%d.nvr", c + 1, profile[c], sizeof(profile[c]));
+        if (profile_len[c] == 0)
+            profile_len[c] = modem_profile_read("%s_net_modem_%d.nvr", c + 1, profile[c], sizeof(profile[c]));
+    }
+
+    if (old == NULL)
+        return;
+
+    /* These modems took their port over any device that was selected for it. */
+    ports = ini_find_or_create_section(config, "Ports (COM & LPT)");
+    for (int c = 0; c < (SERIAL_MAX - 1); c++) {
+        sprintf(temp, "serial%d_device", c + 1);
+        if (used[c]) {
+            ini_section_set_string(ports, temp, char_modem_device.internal_name);
+            sprintf(temp, "serial%d_passthrough_enabled", c + 1);
+            ini_section_delete_var(ports, temp);
+        } else
+            used[c] = !strcmp(ini_section_get_string(ports, temp, "none"), char_modem_device.internal_name);
+    }
+
+    /* Clear the old numbers, unless they belong to a modem which was already on that COM port. */
+    for (int c = 0; c < NET_CARD_MAX; c++) {
+        if (!is_modem[c] || used[c])
+            continue;
+
+        sprintf(temp, "%s #%i", char_modem_device.name, c + 1);
+        ini_section_t sec = ini_find_section(config, temp);
+        ini_copy_section(sec, NULL);
+        ini_delete_section_if_empty(config, sec);
+    }
+
+    for (int c = 0; c < NET_CARD_MAX; c++) {
+        if (port[c] < 0)
+            continue;
+
+        sprintf(temp, "%s #%i", char_modem_device.name, c + 1);
+        ini_section_t from = ini_find_section(old, temp);
+        sprintf(temp, "%s #%i", char_modem_device.name, port[c] + 1);
+        ini_section_t to = ini_find_or_create_section(config, temp);
+        ini_copy_section(to, from);
+        ini_section_delete_var(to, "port");
+        ini_section_delete_var(to, "baudrate");
+        ini_delete_section_if_empty(config, to);
+
+        if (port[c] == c)
+            continue;
+
+        snprintf(temp, sizeof(temp), "%s_modem_%d.nvr", machine_get_internal_name(), port[c] + 1);
+        if (profile_len[c] == 0) {
+            /* Don't leave the settings of another modem that had this number. */
+            if ((port[c] < NET_CARD_MAX) && is_modem[port[c]])
+                remove(nvr_path(temp));
+        } else {
+            FILE *f = nvr_fopen(temp, "wb");
+            if (f != NULL) {
+                fwrite(profile[c], 1, profile_len[c], f);
+                fclose(f);
+            }
+        }
+    }
+
+    ini_close(old);
+}
+
 /* Load "Network" section. */
 static void
 load_network(void)
@@ -1598,25 +1741,6 @@ load_network(void)
     }
 }
 
-/* Whether a COM port is enabled when the config doesn't say.  COM1 and COM2
- * are, except on a PC-98, where COM2 is a channel of an optional PC-9861K
- * expansion board and stays off until it is enabled.  On the PC-9821Xe10,
- * COM4 is the 2nd CCU on the mainboard, so it is on unless switched off;
- * switching it off also clears the board strap its firmware reports it from
- * (m_pc98.c). */
-static int
-serial_default_enabled(int c)
-{
-    if (c == 0)
-        return 1;
-    if (c == 1)
-        return !machine_has_bus(machine, MACHINE_PC98);
-    if (c == 3)
-        return machine_has_bus(machine, MACHINE_PC98) && machine_pc98_com_available(machine, 3);
-
-    return 0;
-}
-
 /* Load "Ports" section. */
 static void
 load_ports(void)
@@ -1638,18 +1762,14 @@ load_ports(void)
         ini_section_delete_var(cat, "jumpered_internal_ecp_dma");
     }
 
-    int has_serial_board = 0;
-
-    p = ini_section_get_string(cat, "serial_board", NULL);
-    if (p != NULL) {
-        serial_board_type = serial_board_get_from_internal_name(p);
-        has_serial_board   = 1;
-    } else
-        serial_board_type = 0;
+    const int defaults = serial_default_ports(machine);
+    int       enabled  = 0;
 
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        com_ports[c].enabled = !!ini_section_get_int(cat, temp, serial_default_enabled(c));
+        com_ports[c].enabled = !!ini_section_get_int(cat, temp, (defaults >> c) & 1);
+        if (com_ports[c].enabled)
+            enabled |= 1 << c;
 
         /* Get old serial passthrough enable. */
         sprintf(temp, "serial%d_passthrough_enabled", c + 1);
@@ -1707,34 +1827,8 @@ load_ports(void)
         com_ports[c].device = config_known(char_get_from_internal_name(p, DEVICE_COM), STRING_UNSUPPORTED_SERIAL, p);
     }
 
-    /* PC-98 configurations from before the Serial Board option fitted the
-       PC-9861K whenever COM2 or COM3 was enabled. */
-    if (machine_has_bus(machine, MACHINE_PC98)) {
-        const device_t *machine_dev = machine_get_device(machine);
-
-        if (!has_serial_board && (com_ports[1].enabled || com_ports[2].enabled))
-            serial_board_type = serial_board_get_from_internal_name("pc9861k");
-
-        if (machine_dev != NULL) {
-            static const char *const old_keys[] = {
-                "pc9861k_ch2_irq", "pc9861k_ch2_baud",
-                "pc9861k_ch3_irq", "pc9861k_ch3_baud"
-            };
-            static const char *const new_keys[] = {
-                "ch2_irq", "ch2_baud", "ch3_irq", "ch3_baud"
-            };
-
-            for (int i = 0; i < 4; i++) {
-                const int val = config_get_int((char *) machine_dev->name, (char *) old_keys[i], -1);
-
-                if (val >= 0) {
-                    if (config_get_string((char *) pc9861k_device.name, (char *) new_keys[i], NULL) == NULL)
-                        config_set_int((char *) pc9861k_device.name, (char *) new_keys[i], val);
-                    config_delete_var((char *) machine_dev->name, (char *) old_keys[i]);
-                }
-            }
-        }
-    }
+    p                 = ini_section_get_string(cat, "serial_board", NULL);
+    serial_board_type = p ? serial_board_get_from_internal_name(p) : serial_board_get_default(machine, enabled);
 
     for (int c = 0; c < PARALLEL_MAX; c++) {
         sprintf(temp, "lpt%d_enabled", c + 1);
@@ -2276,6 +2370,13 @@ load_hard_disks(void)
                 break;
         }
 
+        /* Cutting the geometry makes the disk smaller than configured, so say so. */
+        if ((hdd[c].bus_type != HDD_BUS_DISABLED) &&
+            ((hdd[c].spt > max_spt) || (hdd[c].hpc > max_hpc) || (hdd[c].tracks > max_tracks)))
+            pclog("Hard disk %i: geometry %u/%u/%u (C/H/S) is over the %s limits and was cut to %u/%u/%u; "
+                  "the disk is smaller than configured\n",
+                  c + 1, hdd[c].tracks, hdd[c].hpc, hdd[c].spt, hdd_bus_to_string(hdd[c].bus_type, 0),
+                  MIN(hdd[c].tracks, max_tracks), MIN(hdd[c].hpc, max_hpc), MIN(hdd[c].spt, max_spt));
         if (hdd[c].spt > max_spt)
             hdd[c].spt = max_spt;
         if (hdd[c].hpc > max_hpc)
@@ -2636,7 +2737,12 @@ load_floppy_and_cdrom_drives(void)
         /* Default values, needed for proper operation of the Settings dialog. */
         cdrom[c].mke_channel = cdrom[c].ide_channel = cdrom[c].scsi_device_id = c & 3;
 
-        if (cdrom[c].bus_type == CDROM_BUS_SONY) {
+        if (cdrom[c].bus_type == CDROM_BUS_MITSUMI) {
+            /* Older configurations omitted the type and always reported D10. */
+            if (cdrom_drive_types[cdrom_get_type(c)].bus_type != BUS_TYPE_MITSUMI)
+                cdrom_set_type(c, cdrom_get_from_internal_name(CDROM_MITSUMI_DEFAULT));
+            cdrom[c].speed = cdrom_get_speed(cdrom_get_type(c));
+        } else if (cdrom[c].bus_type == CDROM_BUS_SONY) {
             if (cdrom_drive_types[cdrom_get_type(c)].bus_type != CDROM_BUS_SONY)
                 cdrom_set_type(c, cdrom_get_from_internal_name("sony_cdu31a"));
             cdrom[c].speed = cdrom_get_speed(cdrom_get_type(c));
@@ -3736,12 +3842,11 @@ config_load(void)
             hdc_current[i]         = hdc_get_from_internal_name("none");
 
         jumpered_internal_ecp_dma = -1;
-        serial_board_type         = 0;
 
-        com_ports[0].enabled = 1;
-        com_ports[1].enabled = 1;
-        for (i = 2; i < (SERIAL_MAX - 1); i++)
-            com_ports[i].enabled = 0;
+        const int defaults = serial_default_ports(machine);
+        serial_board_type  = serial_board_get_default(machine, defaults);
+        for (i = 0; i < (SERIAL_MAX - 1); i++)
+            com_ports[i].enabled = (defaults >> i) & 1;
 
         lpt_ports[0].enabled = 1;
 
@@ -3797,6 +3902,7 @@ config_load(void)
         load_video();                   /* Video */
         load_input_devices();           /* Input devices */
         load_sound();                   /* Sound */
+        migrate_net_modem();
         load_network();                 /* Network */
         load_ports();                   /* Ports (COM & LPT) */
         load_usb_flash_drives();        /* USB flash drives */
@@ -4888,15 +4994,14 @@ save_ports(void)
 
     if ((serial_board_type > 0) && (serial_board_type < serial_board_get_ndev()))
         ini_section_set_string(cat, "serial_board", serial_board_get_internal_name(serial_board_type));
-    else if (machine_has_bus(machine, MACHINE_PC98) && (com_ports[1].enabled || com_ports[2].enabled))
-        /* A missing key would make load_ports() fit a PC-9861K on the next boot. */
-        ini_section_set_string(cat, "serial_board", "none");
     else
-        ini_section_delete_var(cat, "serial_board");
+        ini_section_set_string(cat, "serial_board", "none");
+
+    const int defaults = serial_default_ports(machine);
 
     for (int c = 0; c < (SERIAL_MAX - 1); c++) {
         sprintf(temp, "serial%d_enabled", c + 1);
-        if (com_ports[c].enabled == serial_default_enabled(c))
+        if (com_ports[c].enabled == ((defaults >> c) & 1))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_int(cat, temp, com_ports[c].enabled);
@@ -5784,7 +5889,7 @@ save_floppy_and_cdrom_drives(void)
 
         sprintf(temp, "cdrom_%02i_type", c + 1);
         char *tn = cdrom_get_internal_name(cdrom_get_type(c));
-        if ((cdrom[c].bus_type == 0) || (cdrom[c].bus_type == CDROM_BUS_MITSUMI) || !strcmp(tn, "86cd"))
+        if ((cdrom[c].bus_type == 0) || !strcmp(tn, "86cd"))
             ini_section_delete_var(cat, temp);
         else
             ini_section_set_string(cat, temp, tn);
